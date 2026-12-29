@@ -11,8 +11,10 @@ trap ende EXIT
 initdb -D "$D/db" -U postgres -A trust --locale=C --encoding=UTF8 >"$D/init.log" 2>&1 || {
   grep -q "shmget" "$D/init.log" && { echo "SQL: NICHT GEPRÜFT, die Sandbox lässt keine Datenbank starten"; exit 0; }
   tail -3 "$D/init.log"; exit 1; }
-pg_ctl -D "$D/db" -w -o "-c listen_addresses='' -k $D -c shared_memory_type=mmap -c dynamic_shared_memory_type=mmap -c fsync=off" -l "$D/log" start >/dev/null || { tail -5 "$D/log"; exit 1; }
-q() { psql -h "$D" -U postgres -d "$1" -v ON_ERROR_STOP=1 -qAt "${@:2}" 2>&1; }
+# Nur dieser Computer, freier Anschluss, keine Socket-Datei: die Sandbox des Full test erlaubt keine.
+P=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+pg_ctl -D "$D/db" -w -o "-c listen_addresses=127.0.0.1 -c port=$P -c unix_socket_directories='' -c shared_memory_type=mmap -c dynamic_shared_memory_type=mmap -c fsync=off" -l "$D/log" start >/dev/null || { tail -5 "$D/log"; echo "FEHLER SQL: die Datenbank startet nicht, nichts davon geprüft"; exit 1; }
+q() { psql -h 127.0.0.1 -p "$P" -U postgres -d "$1" -v ON_ERROR_STOP=1 -qAt "${@:2}" 2>&1; }
 run() { local o; o=$(q "$1" -f "$2") || { bad=1; echo "FEHLER in $2: $(echo "$o" | grep -m2 ERROR)"; }; }
 is() { local v; v=$(q "$1" -c "$3"); if [ "$v" = "$4" ]; then echo "ok   $2"; else bad=1; echo "FEHLER $2: «$v» statt «$4»"; fi; }
 no() { if q "$1" -c "$3" >/dev/null; then bad=1; echo "FEHLER $2: ging durch"; else echo "ok   $2"; fi; }

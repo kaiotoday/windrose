@@ -2,10 +2,12 @@
 # Die ganze Prüfung: Syntax, Datenschicht, Start ohne Netz, SQL, Texte und Klicks im Browser.
 # Alles im Demo-Modus oder gegen Attrappen, nie gegen die echte Datenbank. Ende 0 heisst: nichts ist rot.
 # Jede Klickprüfung läuft still (weniger Bewegung) und einmal mit Bewegung.
-# Die Klicks brauchen ein offenes Workbench-Fenster (kw shot). WINDROSE_OHNE_BROWSER=1 lässt sie weg und sagt es.
+# Die Klicks laufen im Stück mit kw shot (WebKit). Wo das nicht geht, etwa im Full test, startet die Prüfung selbst
+# einen unsichtbaren Chromium aus ~/Library/Caches/ms-playwright. WINDROSE_BROWSER=webkit oder chromium wählt fest,
+# WINDROSE_OHNE_BROWSER=1 lässt die Klicks weg und sagt es.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-bad=0; T=$(mktemp -d "${TMPDIR:-/tmp}/wr-test.XXXXXX"); server=
+bad=0; offen=; T=$(mktemp -d "${TMPDIR:-/tmp}/wr-test.XXXXXX"); server=
 trap '[ -n "$server" ] && kill "$server" 2>/dev/null' EXIT
 part() { echo "== $1"; }
 fail() { bad=1; echo "FEHLER $1"; }
@@ -40,18 +42,28 @@ part "Kontakte";         python3 scripts/test-privacy.py || bad=1
 part "Keepalive";        bash scripts/test-keepalive.sh || bad=1
 part "Datenschicht";     node scripts/test-data.js || bad=1
 part "Start ohne Netz";  node scripts/test-sw.js || bad=1
-part "SQL";              bash scripts/test-sql.sh || bad=1
+part "SQL";              bash scripts/test-sql.sh | tee "$T/sql" || bad=1; grep -q "NICHT GEPRÜFT" "$T/sql" && offen="$offen SQL"
 
 part "Klicks im Browser"
 KW="${KW:-/Users/maerek/Developer/kaio-workbench/bin/kw}"
-if [ "${WINDROSE_OHNE_BROWSER:-}" = 1 ]; then echo "Klicks: NICHT GEPRÜFT (abgeschaltet)"
-elif [ ! -x "$KW" ]; then fail "kw fehlt: Klicks nicht geprüft"
+CR=$(ls -d "$HOME"/Library/Caches/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell 2>/dev/null | sort -V | tail -1)
+wahl="${WINDROSE_BROWSER:-}"; [ -n "$wahl" ] || { [ -x "$KW" ] && [ -w "$(dirname "$KW")/../state/shots" ] && wahl=webkit || wahl=chromium; }
+if [ "${WINDROSE_OHNE_BROWSER:-}" = 1 ]; then echo "Klicks: NICHT GEPRÜFT (abgeschaltet)"; offen="$offen Klicks"
+elif [ "$wahl" = chromium ] && [ ! -x "$CR" ]; then fail "kein Browser: kw shot geht hier nicht und in ~/Library/Caches/ms-playwright liegt kein chromium_headless_shell. Klicks nicht geprüft"
 else
+  echo "Browser: $wahl"
   port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
   : > "$T/log"; python3 scripts/pictures-server.py "$port" "$T" "$T/log" & server=$!
   for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null "http://127.0.0.1:$port/app/" && break; sleep 0.3; done
+  chromium() { # ein eigener Browser je Lauf, bis das Ergebnis da ist, höchstens 60 Sekunden, bis zu zwei Versuche
+    local i j b; for i in 1 2; do
+      "$CR" --single-process --in-process-gpu --use-mock-keychain --no-first-run --user-data-dir="$T/c-$1-$i" --remote-debugging-port=0 --window-size=1440,900 "http://127.0.0.1:$port$2&run=$1" >"$T/c-$1.log" 2>&1 & b=$!
+      for j in $(seq 240); do sleep 0.25; [ "$(curl -s "http://127.0.0.1:$port/done?run=$1")" = ja ] && break; kill -0 $b 2>/dev/null || break; done
+      kill $b 2>/dev/null; wait $b 2>/dev/null; [ "$(curl -s "http://127.0.0.1:$port/done?run=$1")" = ja ] && return
+    done; echo "$1: der Browser gab kein Ergebnis. $(grep -m1 FATAL "$T/c-$1.log")" >> "$T/none"; }
   one() { # Name, Seite: bis zu zwei Versuche, das Bild selbst zählt nicht, nur das Ergebnis im Protokoll
-    local p; for i in 1 2; do p=$("$KW" shot "http://127.0.0.1:$port$2&hold=30000&run=$1" --name "full-test-$1" --wait 45 2>&1 | tail -1); [ -f "$p" ] && { mv "$p" "$T/" ; return; }; done; echo "$1: $p" >> "$T/none"; }
+    [ "$wahl" = chromium ] && { chromium "$@"; return; }
+    local p i; for i in 1 2; do p=$("$KW" shot "http://127.0.0.1:$port$2&hold=30000&run=$1" --name "full-test-$1" --wait 45 2>&1 | tail -1); [ -f "$p" ] && { mv "$p" "$T/" ; return; }; done; echo "$1: $p" >> "$T/none"; }
   phone() { echo "/phones?u=/app/?$(echo "$1&hold=30000&run=$2" | sed 's/&/%26/g')"; }
   one ui-hell "/app/?test=ui&theme=light" & a=$!; one ui-dunkel "/app/?test=ui&theme=dark" & b=$!; wait $a $b
   one handy-hell "$(phone 'test=ui&theme=light' handy-hell)" & a=$!; one handy-dunkel "$(phone 'test=ui&theme=dark' handy-dunkel)" & b=$!; wait $a $b
@@ -61,7 +73,7 @@ else
   one db-out "/app/?test=db&db=out&link=1" & a=$!; one db-off "/app/?test=db&db=off" & b=$!; wait $a $b
   one viele "/app/?test=many&many=600" & a=$!; one handy-viele "$(phone 'test=many&many=600' handy-viele)" & b=$!; wait $a $b
   grep -E "^(TEST|ERROR)" "$T/log"; [ -f "$T/none" ] && cat "$T/none"
-  n=$(grep -c "^TEST" "$T/log"); [ "$n" -ge 14 ] || fail "nur $n von 14 Browserprüfungen haben geantwortet (ist ein Workbench-Fenster offen?)"
+  n=$(grep -c "^TEST" "$T/log"); [ "$n" -ge 14 ] || fail "nur $n von 14 Browserprüfungen haben geantwortet ($wahl; bei webkit muss ein Workbench-Fenster offen sein)"
   grep -E "^TEST" "$T/log" | grep -vq ", 0 bad" && fail "Klickprüfung"; grep -q "^ERROR" "$T/log" && fail "Fehler in der Konsole"
 fi
-[ $bad = 0 ] && echo "ALLES GUT" || echo "ROT"; exit $bad
+[ $bad = 0 ] && echo "ALLES GUT${offen:+, aber nicht geprüft:$offen}" || echo "ROT"; exit $bad

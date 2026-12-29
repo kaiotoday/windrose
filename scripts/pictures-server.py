@@ -69,6 +69,8 @@ class H(BaseHTTPRequestHandler):
         self.out("ok", "text/plain")
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path); q = urllib.parse.parse_qs(u.query); ref = self.headers.get("Referer") or ""
+        if u.path == "/done":  # ist das Ergebnis dieser Prüfung da?
+            return self.out("ja" if q.get("run", [""])[0] in DONE else "nein", "text/plain")
         if u.path == "/slow":
             end, run = time.time() + min(int(q.get("ms", ["0"])[0]), 30000) / 1000, q.get("run", [""])[0]
             while time.time() < end and run not in DONE:
@@ -109,4 +111,7 @@ class H(BaseHTTPRequestHandler):
             t = t.replace("</body>", HOLD % (int(q.get("hold", ["900"])[0]), run) + "</body>")
         self.out(t.replace("<head>", "<head>" + ("" if q.get("move") == ["1"] else STILL) + REPORT, 1))
 
-ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+class S(ThreadingHTTPServer):
+    request_queue_size = 128  # sonst gehen bei zwei Browsern zugleich einzelne Dateien verloren
+    def handle_error(self, *a): pass  # ein Browser, der mitten im Laden endet, ist kein Fehler
+S(("127.0.0.1", port), H).serve_forever()
