@@ -1,5 +1,5 @@
 /* ============================================================================
-   Windrose — Kartenmodul (Leaflet 1.9, Carto-Light-Tiles)
+   Windrose: Kartenmodul (Leaflet 1.9, Hintergrund von OpenFreeMap)
    Marker nach Kategorie eingefärbt, Deadline-Dringlichkeit als Ring.
    Einträge an identischen Koordinaten werden deterministisch versetzt.
    ========================================================================== */
@@ -32,18 +32,81 @@ window.SO = window.SO || {};
     map = L.map("map", {
       scrollWheelZoom: true,
       zoomControl: false,
-      attributionControl: true
+      attributionControl: true,
+      maxZoom: 19
     }).setView([46.6, 6.5], 4.4);
 
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
-      attribution: "&copy; OpenStreetMap, &copy; CARTO",
-      subdomains: "abcd",
-      maxZoom: 19
-    }).addTo(map);
+    addBackground();
 
     markerLayer = L.layerGroup().addTo(map);
     pickLayer = L.layerGroup().addTo(map);
     map.on("click", onMapClick);
+  }
+
+  // ---------- Kartenhintergrund ----------
+  // OpenFreeMap: frei, ohne Schlüssel und ohne Konto, auch für Apps erlaubt
+  // (https://openfreemap.org/tos/). Vektorkarte, gezeichnet von MapLibre.
+  // Die Bibliothek lädt erst nach dem Start, damit Liste und Marker sofort da
+  // sind. Fällt etwas aus, bleibt alles bedienbar und ein Hinweis erscheint.
+  var BACKGROUND_STYLE = "https://tiles.openfreemap.org/styles/positron";
+  var BACKGROUND_CREDIT = '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> ' +
+    '&copy; <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ' +
+    'Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+  var BACKGROUND_WAIT = 12000; // ms, danach gilt der Hintergrund als ausgefallen
+
+  function loadFile(tag, url) {
+    return new Promise(function (resolve, reject) {
+      var node = document.createElement(tag);
+      if (tag === "link") { node.rel = "stylesheet"; node.href = url; }
+      else node.src = url;
+      node.onload = resolve;
+      node.onerror = function () { reject(new Error("Nicht geladen: " + url)); };
+      document.head.appendChild(node);
+    });
+  }
+
+  function backgroundMissing(isMissing) {
+    var note = document.getElementById("mapNoBackground");
+    if (note) note.hidden = !isMissing;
+  }
+
+  // Ortsnamen auf Deutsch, sonst in lateinischer Schrift.
+  function germanNames(gl) {
+    gl.getStyle().layers.forEach(function (l) {
+      var text = l.layout && l.layout["text-field"];
+      if (!text || JSON.stringify(text).indexOf("name") < 0) return;
+      gl.setLayoutProperty(l.id, "text-field",
+        ["coalesce", ["get", "name:de"], ["get", "name:latin"], ["get", "name"]]);
+    });
+  }
+
+  async function addBackground() {
+    var layer = null, ready = false;
+    var timer = setTimeout(function () { if (!ready) backgroundMissing(true); }, BACKGROUND_WAIT);
+    try {
+      await Promise.all([
+        loadFile("link", "vendor/maplibre-gl-5.24.2.css"),
+        loadFile("script", "vendor/maplibre-gl-5.24.2.js")
+      ]);
+      await loadFile("script", "vendor/leaflet-maplibre-gl-0.1.4.js");
+      layer = L.maplibreGL({ style: BACKGROUND_STYLE, attributionControl: false, interactive: false });
+      layer.addTo(map);
+      map.attributionControl.addAttribution(BACKGROUND_CREDIT);
+      var gl = layer.getMaplibreMap();
+      gl.on("load", function () { germanNames(gl); });
+      // Erst eine geladene Kachel zählt: Stil ohne Kacheln wäre eine leere Fläche.
+      gl.on("data", function (e) {
+        if (ready || !e.tile) return;
+        ready = true;
+        clearTimeout(timer);
+        backgroundMissing(false);
+      });
+      gl.on("error", function () { if (!ready) backgroundMissing(true); });
+    } catch (e) {
+      clearTimeout(timer);
+      backgroundMissing(true);
+      if (layer) { try { map.removeLayer(layer); } catch (ignored) { /* halb aufgebaut */ } }
+    }
   }
 
   // Deterministischer Versatz für Einträge an identischer Koordinate
