@@ -70,7 +70,7 @@ var rows = entries.map(function (entry) {
 });
 
 var sql = [
-  "-- Windrose — Seed-Daten (idempotent)",
+  "-- Windrose: Seed-Daten (idempotent)",
   "-- Generiert aus seed.js mit: node scripts/generate-seed-sql.js",
   "-- Nach db/setup.sql im Supabase SQL-Editor ausführen.",
   "-- Erneutes Ausführen ist gefahrlos: bestehende Zeilen (gleiche id) bleiben",
