@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Kleiner Server für Bilder und Prüfungen im Demo-Modus.
+"""Kleiner Server für Bilder und Prüfungen: nur dieser Computer, nur erfundene Einträge.
 Aufruf: pictures-server.py <port> <Entwurfsordner> <Protokolldatei>
-  /app/?do=list      die heutige App, erfundene Daten, danach die genannten Schritte
-  /drafts/a.html     ein Entwurf
-  /phones?u=..&u=..  bis zu drei Seiten nebeneinander, je 390 x 844
-config.js und seed.js werden ersetzt: nie eine Anmeldung, nie echte Einträge."""
+  /app/?do=list,entry      die App im Demo-Modus, danach die genannten Schritte (siehe DRIVER)
+  /app/?theme=dark         hell oder dunkel erzwingen
+  /app/?test=ui            Klickprüfung, das Ergebnis steht im Protokoll (scripts/ui-test.js)
+  /app/?db=new|old|out|off dieselbe App gegen eine Attrappe der Datenbank: mit neuen Feldern, ohne, abgemeldet, ohne Netz
+  /drafts/a.html           ein Entwurf
+  /phones?u=..&u=..        bis zu drei Seiten nebeneinander, je 390 x 844
+config.js wird immer ersetzt: nie eine Anmeldung, nie echte Einträge."""
 import html, mimetypes, sys, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,16 +23,24 @@ addEventListener("unhandledrejection",function(e){s("ERROR","promise "+e.reason)
 var c=console.error;console.error=function(){s("ERROR",[].join.call(arguments," "));c.apply(console,arguments)};window.__report=s})();
 </script>"""
 HOLD = '<img src="/slow?ms=%d&run=%s" alt="" style="position:absolute;width:1px;height:1px;opacity:0">'
+# Vor allen anderen Skripten: leerer Speicher, gewähltes Farbschema, keine Ortssuche nach aussen, Attrappe der Datenbank
+BEFORE = """<script>(function(){var q=new URLSearchParams(location.search),t=q.get("theme"),db=q.get("db");localStorage.clear();
+if(t){var mm=window.matchMedia.bind(window);window.matchMedia=function(s){return/prefers-color-scheme/.test(s)?{matches:t==="dark",addEventListener:function(){}}:mm(s)}}
+var f=window.fetch.bind(window),P=[{display_name:"Paris, Frankreich",lat:"48.8566",lon:"2.3522",address:{city:"Paris",country:"Frankreich"}},{display_name:"Paris, Texas",lat:"33.66",lon:"-95.55",address:{city:"Paris",country:"USA"}}];window.wrAsked=[];
+window.fetch=function(u,o){u=String(u);if(u.indexOf("nominatim")>=0){wrAsked.push(u);return Promise.resolve({ok:true,json:function(){return Promise.resolve(u.indexOf("/reverse")>=0?{address:{town:"Zürich",country:"Schweiz"}}:/q=Nirgendwo/.test(u)?[]:P)}})}
+if(u.indexOf("nirgends.example.org")>=0)return window.wrServer.down?Promise.reject(new TypeError("Failed to fetch")):Promise.resolve({status:200});return f(u,o)};
+if(db){window.wrDb=db;if(db!=="out")localStorage.setItem("sb-x-auth-token","{}")}})();</script>"""
+FAKE = """;(function(){var neu=["organiser","contact_name","contact_role","contact_email","contact_phone","contact_lang","contact_note","last_contact","website","answer_by","pay_by","setup_at","cost_items","currency"],alt=window.wrDb==="old";
+var rows=window.STANDORT_SEED.map(function(e,i){var r=Object.assign({},e,{updated_at:"t"+i});if(alt)neu.forEach(function(k){delete r[k]});if(i<3){r.contact="Mira Seefeld, stand@example.org, +49 30 0000 0101";r.cost="180 Euro Standgebühr"}if(alt&&r.status==="warteliste")r.status="wartet";return r});
+var s=window.wrServer=window.wrFake({rows:rows,fields:!alt,waitlist:!alt,stamp:100,down:window.wrDb==="off",session:window.wrDb==="out"?null:{user:{email:"wer@example.org"}}});
+if(window.wrDb==="off")localStorage.setItem("windrose-last",JSON.stringify({at:new Date(Date.now()-9e6).toISOString(),fields:true,mail:"wer@example.org",entries:rows}));
+s.client.auth.signInWithOtp=function(o){s.mail=o;return Promise.resolve({})};window.supabase={createClient:function(){return s.client}}})();"""
 DRIVER = """<script>
-(function(){var steps=(new URLSearchParams(location.search).get("do")||"").split(",").filter(Boolean),phone=innerWidth<880;
-function c(q){var n=document.querySelector(q);if(n)n.click();else window.__report("ERROR","missing "+q)}
-var act={map:function(){c(phone?'.tab[data-tab="map"]':'[data-view-target="map"]')},list:function(){c(phone?'.tab[data-tab="list"]':'[data-view-target="list"]')},
-calendar:function(){c(phone?'.tab[data-tab="calendar"]':'[data-view-target="calendar"]')},filter:function(){c("#filterMenu > summary")},
-entry:function(){c("#rows .row")},"new":function(){c(phone?'.tab[data-tab="add"]':"#btnAddDesktop")}};
-var i=0;function next(){if(i<steps.length){act[steps[i++]]();setTimeout(next,350)}}setTimeout(next,700);
-var n=0,t=setInterval(function(){var m=window.SO&&SO.map.getMap&&SO.map.getMap(),g=null;if(m)m.eachLayer(function(l){if(l.getMaplibreMap)g=l.getMaplibreMap()});
-if(g&&!g.__seen){g.__seen=1;g.on("error",function(e){window.__report("MAPERR",e.error&&e.error.message)})}
-if(++n%5===0)window.__report("MAP",n*200+"ms "+(g?"loaded="+g.loaded()+" tiles="+g.areTilesLoaded()+" zoom="+g.getZoom().toFixed(1):"no layer")+" note="+(document.getElementById("mapNoBackground")||{}).hidden);if(n>=40)clearInterval(t)},200)})();
+(function(){var steps=(new URLSearchParams(location.search).get("do")||"").split(",").filter(Boolean);
+function c(q){var n=[].find.call(document.querySelectorAll(q),function(x){return x.offsetWidth});if(n)n.click();else window.__report("ERROR","missing "+q)}
+var act={filter:function(){c(".fbtn")},"new":function(){c("[data-new]")},group:function(){c(".pin.many")},near:function(){c("[data-near]")},zoom:function(){c('[data-z="1.7"]')},next:function(){c('[data-m="1"]')},menu:function(){c("[data-acct]")},all:function(){c("#start [data-more]")},contact:function(){document.querySelector("#detail .who").scrollIntoView()},down:function(){document.querySelector("#form details").open=true;document.querySelector("#form .pform")&&document.querySelector("#form .pform").scrollIntoView()}};
+["start","map","list","cal"].forEach(function(v){act[v]=function(){c('[data-go="'+v+'"]:not(.brand)')}});
+var i=0;function next(){if(i<steps.length){var s=steps[i++];if(/^demo-/.test(s))SO.app.detail(s);else act[s]();setTimeout(next,350)}}setTimeout(next,500)})();
 </script>"""
 
 DONE = set()  # Prüfungen (?run=name), deren Ergebnis da ist: die Seite muss nicht länger warten
@@ -46,7 +57,7 @@ class H(BaseHTTPRequestHandler):
         with log.open("a") as f: f.write(text + "\n")
         self.out("ok", "text/plain")
     def do_GET(self):
-        u = urllib.parse.urlsplit(self.path); q = urllib.parse.parse_qs(u.query)
+        u = urllib.parse.urlsplit(self.path); q = urllib.parse.parse_qs(u.query); ref = self.headers.get("Referer") or ""
         if u.path == "/slow":
             end, run = time.time() + min(int(q.get("ms", ["0"])[0]), 30000) / 1000, q.get("run", [""])[0]
             while time.time() < end and run not in DONE:
@@ -58,8 +69,11 @@ class H(BaseHTTPRequestHandler):
         if u.path.startswith("/app/"):
             name = u.path[5:] or "index.html"
             if name == "config.js":
-                return self.out('window.STANDORT_CONFIG={supabaseUrl:"",supabaseAnonKey:"",shouldCreateUser:false};', "text/javascript")
-            base, f = root, root / ("demo/seed-demo.js" if name == "seed.js" else name)
+                url, key = ("https://nirgends.example.org", "nur-attrappe") if "db=" in ref else ("", "")
+                return self.out('window.STANDORT_CONFIG={supabaseUrl:"%s",supabaseAnonKey:"%s",shouldCreateUser:false};' % (url, key), "text/javascript")
+            if name.startswith("vendor/supabase") and "db=" in ref:
+                return self.out((root / "scripts/fake-server.js").read_text() + FAKE, "text/javascript")
+            base, f = root, root / name
         elif u.path.startswith("/drafts/"):
             base, f = drafts, drafts / u.path[8:]
         else:
@@ -68,14 +82,16 @@ class H(BaseHTTPRequestHandler):
         if base not in f.parents or not f.is_file():
             return self.out("not here", "text/plain", 404)
         kind = mimetypes.guess_type(f.name)[0] or "text/plain"
-        if f.name == "map.js" and "nomap=1" in (self.headers.get("Referer") or ""):  # Kartenquelle antwortet nicht
+        if f.name == "map.js" and "nomap=1" in ref:  # Kartenquelle antwortet nicht
             return self.out(f.read_text().replace("https://tiles.openfreemap.org", "http://127.0.0.1:9"), kind)
+        if f.name == "styles.css" and "theme=" in ref:
+            return self.out(f.read_text().replace("@media(prefers-color-scheme:dark)", "@media " + ("all" if "theme=dark" in ref else "not all")), kind)
         if f.suffix != ".html":
             return self.out(f.read_bytes(), kind)
         t, run = f.read_text(), urllib.parse.quote(q.get("run", [""])[0])
-        if base is root:  # keine echten Namen in Bildern
-            t = t.replace("Studio Arno · ", "").replace(" · Studio Arno", "").replace("Studio Arno", "Demo").replace("studioarno", "example")
-            t = t.replace("</body>", DRIVER + HOLD % (int(q.get("hold", ["3000"])[0]), run) + "</body>")
+        if base is root:
+            test = q.get("test", [""])[0]
+            t = t.replace("<head>", "<head>" + BEFORE, 1).replace("</body>", (('<script src="scripts/%s-test.js"></script>' % test) if test in ("ui", "db") else DRIVER) + HOLD % (int(q.get("hold", ["2500"])[0]), run) + "</body>")
         else:
             t = t.replace("</body>", HOLD % (int(q.get("hold", ["900"])[0]), run) + "</body>")
         self.out(t.replace("<head>", "<head>" + REPORT, 1))

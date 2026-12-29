@@ -1,721 +1,297 @@
 /* ============================================================================
-   Windrose — Datenschicht
-   Store-Abstraktion: Demo-Modus (localStorage + Seed) ODER Supabase (geteilt).
-   Dazu Helfer für Escaping, Datum und Status.
+   Windrose: Datenschicht
+   Demo (nur im Browser, erfundene Märkte) ODER Supabase (geteilt, mit Anmeldung).
+   Dazu Helfer für Escaping, Datum und Status. Teilt sich window.SO mit map.js und app.js.
    ========================================================================== */
 window.SO = window.SO || {};
 (function (SO) {
   "use strict";
 
-  // ---------- Konstanten ----------
-  var DEMO_KEY = "standort-demo-v1";
-  var DEMO_SEED_VERSION_KEY = "standort-demo-seed-version";
-  var DEMO_DELETED_SEED_KEY = "standort-demo-deleted-seeds";
-  var DEMO_SEED_VERSION = "europa-2026-07";
-
-  SO.CATEGORIES = ["festival", "markt", "messe", "sonstiges"];
-  SO.CAT_LABEL = { festival: "Festival", markt: "Markt", messe: "Messe", sonstiges: "Sonstiges" };
-  SO.CAT_COLOR = { festival: "#7c5aa0", markt: "#37897a", messe: "#b07f36", sonstiges: "#c25c82" };
-
-  SO.STATUSES = ["offen", "beworben", "wartet", "zugesagt", "abgesagt"];
-  SO.STATUS_LABEL = {
-    offen: "Offen", beworben: "Beworben", wartet: "Wartet",
-    zugesagt: "Zugesagt", abgesagt: "Abgesagt", verpasst: "Verpasst"
-  };
-
-  // ---------- Kanonische Whitelists (XSS-Härtung) ----------
-  // status/category fließen in Klassennamen (z.B. status-<x>, cat-<x>) und dürfen
-  // deshalb NIEMALS beliebige DB-Werte enthalten. normStatus/normCat zwingen jeden
-  // Wert auf einen der erlaubten Bezeichner; alles andere wird auf den Default
-  // gemappt. An JEDER Render-Stelle, die diese Werte in Klassen/Text schreibt,
-  // werden die Normalizer benutzt — selbst manipulierte DB-Werte können so nicht
-  // aus dem Attribut ausbrechen. 'verpasst' entsteht nur abgeleitet (derivedStatus).
-  var STATUS_SET = { offen: true, beworben: true, wartet: true, zugesagt: true, abgesagt: true };
-  var CAT_SET = { festival: true, markt: true, messe: true, sonstiges: true };
-  function normStatus(entry) {
-    var s = entry && entry.status;
-    return STATUS_SET[s] ? s : "offen";
-  }
-  function normCat(entry) {
-    var c = entry && entry.category;
-    return CAT_SET[c] ? c : "sonstiges";
-  }
+  // ---------- Feste Listen ----------
+  // Art und Status stehen in Klassennamen. Darum gilt nur, was hier steht: alles andere wird beim
+  // Lesen auf den Standard gesetzt, auch wenn in der Datenbank etwas Fremdes stünde.
+  SO.CATS = { festival: "Festival", markt: "Markt", messe: "Messe", sonstiges: "Sonstiges" };
+  SO.ST = { offen: "Offen", beworben: "Beworben", wartet: "Wartet", warteliste: "Warteliste", zugesagt: "Zugesagt", abgesagt: "Abgesagt", verpasst: "Verpasst" };
+  var STATUS_SET = { offen: 1, beworben: 1, wartet: 1, warteliste: 1, zugesagt: 1, abgesagt: 1 };
+  function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function normStatus(e) { return e && has(STATUS_SET, e.status) ? e.status : "offen"; }
+  function normCat(e) { return e && has(SO.CATS, e.category) ? e.category : "sonstiges"; }
   SO.normStatus = normStatus;
   SO.normCat = normCat;
 
-  // ---------- XSS-sicheres Escaping ----------
-  var ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-  function esc(s) {
-    if (s === null || s === undefined) return "";
-    return String(s).replace(/[&<>"']/g, function (c) { return ESC_MAP[c]; });
-  }
-  SO.esc = esc;
+  var ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  SO.esc = function (s) { return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, function (c) { return ESC[c]; }); };
 
-  // ---------- URL-Validierung (XSS-Schutz für gespeicherte Links) ----------
-  // Erlaubt ausschließlich http:/https: und liefert die normalisierte href.
-  // Alles andere (javascript:, data:, mailto:, Müll) → null.
+  // Nur http und https, sonst null (kein javascript:, data: und so weiter).
   function safeUrl(u) {
-    if (!u) return null;
-    var s = String(u).trim();
-    if (!s) return null;
-    try {
-      var url = new URL(s);
-      if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-      return url.href;
-    } catch (e) {
-      return null;
-    }
+    if (!u || !String(u).trim()) return null;
+    try { var x = new URL(String(u).trim()); return x.protocol === "http:" || x.protocol === "https:" ? x.href : null; }
+    catch (e) { return null; }
   }
   SO.safeUrl = safeUrl;
 
-  // ---------- Datumshelfer (zeitzonensicher) ----------
-  function parseDate(iso) {
-    if (!iso) return null;
-    var value = String(iso);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-    var d = new Date(value + "T00:00:00");
-    var parts = value.split("-").map(Number);
-    if (Number.isNaN(d.getTime()) || d.getFullYear() !== parts[0] ||
-        d.getMonth() !== parts[1] - 1 || d.getDate() !== parts[2]) return null;
-    return d;
+  // ---------- Datum (ohne Zeitzonenfehler) ----------
+  function pd(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); if (!m) return null;
+    var d = new Date(m[0] + "T00:00:00");
+    return d.getFullYear() === +m[1] && d.getMonth() === m[2] - 1 && d.getDate() === +m[3] ? d : null;
   }
-  function todayStart() { var d = new Date(); d.setHours(0, 0, 0, 0); return d; }
-  function fmtDate(iso) {
-    var d = parseDate(iso); if (!d) return "";
-    return d.toLocaleDateString("de-CH", { day: "2-digit", month: "short", year: "numeric" });
-  }
-  function fmtDateShort(iso) {
-    var d = parseDate(iso); if (!d) return "";
-    return d.toLocaleDateString("de-CH", { day: "2-digit", month: "2-digit", year: "2-digit" });
-  }
-  SO.parseDate = parseDate;
-  SO.todayStart = todayStart;
-  SO.fmtDate = fmtDate;
-  SO.fmtDateShort = fmtDateShort;
+  SO.pd = pd;
+  SO.iso = function (d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+  SO.today = function () { var d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+  SO.diff = function (a, b) { return Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 864e5); };
+  SO.days = function (iso) { var d = pd(iso); return d ? SO.diff(SO.today(), d) : null; };
+  // Status samt «verpasst»: Frist vorbei und noch nicht beworben.
+  SO.status = function (e) { var s = normStatus(e), n = SO.days(e && e.deadline); return s === "offen" && n !== null && n < 0 ? "verpasst" : s; };
 
-  // deadlineState: 'none' | 'passed' | 'thismonth' | 'upcoming'
-  function deadlineState(entry) {
-    if (!entry.deadline) return "none";
-    var d = parseDate(entry.deadline);
-    if (!d) return "none";
-    var now = todayStart();
-    if (d < now) return "passed";
-    if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) return "thismonth";
-    return "upcoming";
-  }
-  SO.deadlineState = deadlineState;
-
-  // Abgeleiteter Status inkl. "verpasst" (Frist vorbei UND noch 'offen').
-  // Basiert auf dem normalisierten Status, damit das Ergebnis garantiert einer
-  // der bekannten (klassensicheren) Bezeichner ist.
-  function derivedStatus(entry) {
-    var s = normStatus(entry);
-    if (s === "offen" && deadlineState(entry) === "passed") return "verpasst";
-    return s;
-  }
-  SO.derivedStatus = derivedStatus;
-
-  // Dringlichkeits-Styling (Ringe, Deadline-Streifen, „diesen Monat/abgelaufen")
-  // gilt nur für aktiv verfolgte Einträge. Zugesagte/abgesagte werden nie als
-  // dringend markiert und tauchen nicht im Deadline-Streifen auf.
-  var URGENCY_STATUSES = { offen: true, beworben: true, wartet: true };
-  function showUrgency(entry) {
-    return !!URGENCY_STATUSES[normStatus(entry)];
-  }
-  SO.showUrgency = showUrgency;
+  // Kosten in Teilen: [["Standgebühr", 180], ...]. Alles, was nicht so aussieht, zählt nicht.
+  SO.costs = function (e) {
+    var l = e && e.cost_items; if (typeof l === "string") { try { l = JSON.parse(l); } catch (x) { l = null; } }
+    return Array.isArray(l) ? l.filter(function (c) { return Array.isArray(c) && c.length > 1 && isFinite(Number(c[1])); }).map(function (c) { return [String(c[0] || ""), Number(c[1])]; }) : [];
+  };
 
   function uid() {
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
-    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
-      var r = (Math.random() * 16) | 0, v = c === "x" ? r : (r & 0x3) | 0x8;
-      return v.toString(16);
-    });
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) { var r = (Math.random() * 16) | 0; return (c === "x" ? r : (r & 3) | 8).toString(16); });
   }
-  SO.uid = uid;
 
-  // Whitelist der Felder, die geschrieben werden dürfen (Schutz vor Fremdfeldern).
-  var WRITABLE = [
-    "name", "category", "city", "country", "lat", "lng", "dates_text",
-    "event_start", "event_end", "deadline", "deadline_text", "status",
-    "link", "contact", "note", "cost", "visit_start", "visit_end",
-    "archived", "is_suggestion"
-  ];
-  function cleanPayload(obj) {
+  // ---------- Welche Felder geschrieben werden ----------
+  var BASE = ["name", "category", "city", "country", "lat", "lng", "dates_text", "event_start", "event_end", "deadline", "deadline_text",
+    "status", "link", "contact", "note", "cost", "visit_start", "visit_end", "archived", "is_suggestion"];
+  // Kommen mit db/2026-12-29/1-felder.sql dazu. Vorher werden sie weder gezeigt noch gesendet.
+  var EXTRA = ["organiser", "contact_name", "contact_role", "contact_email", "contact_phone", "contact_lang", "contact_note", "last_contact",
+    "website", "answer_by", "pay_by", "setup_at", "cost_items", "currency"];
+  var DATES = ["event_start", "event_end", "deadline", "visit_start", "visit_end", "last_contact", "answer_by", "pay_by", "setup_at"];
+  function clean(obj, extra) {
     var out = {};
-    WRITABLE.forEach(function (k) { if (k in obj) out[k] = obj[k]; });
-    // Links werden auf http(s) normalisiert; alles andere wird verworfen (null),
-    // damit kein javascript:/data:-URL gespeichert und später gerendert wird.
-    if ("link" in out) out.link = safeUrl(out.link);
-    // status/category gegen die Whitelist absichern, BEVOR sie in die DB gehen:
-    // ungültige Werte werden auf den Default gezwungen (offen/sonstiges).
-    if ("status" in out) out.status = STATUS_SET[out.status] ? out.status : "offen";
-    if ("category" in out) out.category = CAT_SET[out.category] ? out.category : "sonstiges";
+    (extra ? BASE.concat(EXTRA) : BASE).forEach(function (k) { if (k in obj) out[k] = obj[k]; });
+    DATES.forEach(function (k) { if (k in out) out[k] = pd(out[k]) ? out[k] : null; });
+    ["link", "website"].forEach(function (k) { if (k in out) out[k] = safeUrl(out[k]); });
+    if ("status" in out) out.status = normStatus(out);
+    if ("category" in out) out.category = normCat(out);
     if ("archived" in out) out.archived = !!out.archived;
     if ("is_suggestion" in out) out.is_suggestion = !!out.is_suggestion;
+    if ("cost_items" in out) { var c = SO.costs(out); out.cost_items = c.length ? c : null; }
     return out;
   }
 
   // ============================================================================
   //  Store
   // ============================================================================
-  var listeners = [];   // Daten-Änderungen
-  var authListeners = []; // Auth-Änderungen
-  var fatalListeners = []; // Fatale Fehler nach Init (z.B. Login auf totem Netz)
-  var entries = [];
-
-  function emitChange() { listeners.forEach(function (fn) { try { fn(); } catch (e) {} }); }
-  function emitAuth() { authListeners.forEach(function (fn) { try { fn(); } catch (e) {} }); }
-  function emitFatal(err) { fatalListeners.forEach(function (fn) { try { fn(err); } catch (e) {} }); }
-
-  var store = {
-    mode: "demo",
-    user: null,       // { email }
-    supabase: null,
-
+  var entries = [], onChange = [], onAuth = [], onFatal = [];
+  function emit(l, x) { l.forEach(function (f) { try { f(x); } catch (e) { console.error(e); } }); }
+  var store = SO.store = {
+    mode: "demo", user: null, supabase: null,
+    fields: true,     // kennt die Datenbank die neuen Felder?
+    online: true,     // darf geschrieben werden?
+    at: null,         // von wann ist der gezeigte Stand
     isDemo: function () { return this.mode === "demo"; },
     list: function () { return entries; },
     getById: function (id) { return entries.find(function (e) { return e.id === id; }) || null; },
-    subscribeChange: function (fn) { listeners.push(fn); },
-    onAuthChange: function (fn) { authListeners.push(fn); },
-    onFatal: function (fn) { fatalListeners.push(fn); }
+    subscribeChange: function (f) { onChange.push(f); },
+    onAuthChange: function (f) { onAuth.push(f); },
+    onFatal: function (f) { onFatal.push(f); }
   };
-  SO.store = store;
 
-  // ---------- Demo-Persistenz ----------
-  // Sechs Einträge hatten in einer frühen Version fälschlich einen Bewerbungs-
-  // START als deadline gespeichert. Alte localStorage-Datensätze tragen diese
-  // falschen Werte weiter. Beim Laden gezielt migrieren: nur wenn die gespeicherte
-  // deadline noch EXAKT dem alten falschen Wert entspricht → auf null setzen
-  // (eigene Bearbeitungen bleiben unangetastet). Werte 1:1 aus db/seed.sql.
-  var DEMO_DEADLINE_FIXES = {
-    "8df2cb08-cfb8-5dca-b479-13729230e2f8": "2027-03-01", // One Love Festival
-    "4fd33ca8-8331-5637-a9b0-5915753bdebf": "2027-04-01", // Weihnachtsmarkt Strasbourg
-    "69e317e9-0674-52c9-9b8b-08ae2b422ad0": "2027-03-15", // Weihnachtsmärkte Colmar
-    "faa7184f-791b-5157-ab45-d26f156d69ee": "2027-01-15", // VooV Festival
-    "822a3c02-b3eb-5e57-9e9f-b09e1e7e9894": "2026-11-01", // Feel Festival
-    "570bb13a-3db6-5e8b-b75c-39fcce19a33b": "2026-09-01"  // Festivalet Markt
-  };
-  function migrateDemoDeadlines(list) {
-    if (!Array.isArray(list)) return false;
-    var changed = false;
-    list.forEach(function (e) {
-      if (e && Object.prototype.hasOwnProperty.call(DEMO_DEADLINE_FIXES, e.id) &&
-          e.deadline === DEMO_DEADLINE_FIXES[e.id]) {
-        e.deadline = null;
-        changed = true;
-      }
-    });
-    return changed;
-  }
-
-  // Neue, redaktionell recherchierte Seed-Einträge einmalig in bereits
-  // bestehende Demo-Datensätze übernehmen. Vorhandene Einträge werden nie
-  // überschrieben; bewusst gelöschte Seeds erscheinen innerhalb derselben
-  // Version nicht erneut.
-  function mergeDemoSeedAdditions(list) {
-    if (!Array.isArray(list)) return false;
-    try {
-      if (localStorage.getItem(DEMO_SEED_VERSION_KEY) === DEMO_SEED_VERSION) return false;
-    } catch (e) { /* Merge trotzdem versuchen */ }
-
-    var known = {}, deleted = {};
-    try {
-      (JSON.parse(localStorage.getItem(DEMO_DELETED_SEED_KEY) || "[]") || []).forEach(function (id) { deleted[id] = true; });
-    } catch (e) { deleted = {}; }
-    list.forEach(function (e) { if (e && e.id) known[e.id] = true; });
-    // Die ersten 30 IDs sind der ursprüngliche Demo-Datensatz. Nur die später
-    // recherchierten Ergänzungen übernehmen, damit früher bewusst gelöschte
-    // Originalbeispiele nicht wieder auftauchen.
-    (window.STANDORT_SEED || []).slice(30).forEach(function (seedEntry) {
-      if (!known[seedEntry.id] && !deleted[seedEntry.id]) list.push(Object.assign({}, seedEntry));
-    });
-    return true;
-  }
-
-  function markDemoSeedVersion() {
-    try { localStorage.setItem(DEMO_SEED_VERSION_KEY, DEMO_SEED_VERSION); } catch (e) {}
-  }
-
+  // ---------- Demo: erst speichern, wenn jemand etwas ändert, damit die Daten ab heute zählen ----------
+  var DEMO_KEY = "windrose-demo-2", demoFiles = {};
   function demoLoad() {
+    try { var l = JSON.parse(localStorage.getItem(DEMO_KEY)); if (Array.isArray(l)) { entries = l; return; } } catch (e) { /* unlesbar: neu anfangen */ }
+    entries = (window.STANDORT_SEED || []).map(function (e) { return Object.assign({}, e); });
+  }
+  function demoSave(next) {
+    try { localStorage.setItem(DEMO_KEY, JSON.stringify(next)); } catch (e) { throw new Error("Konnte nicht im Browser speichern. Ist der Speicher voll?"); }
+    entries = next; emit(onChange);
+  }
+  store.demoReset = function () { try { localStorage.removeItem(DEMO_KEY); } catch (e) { /* egal */ } demoLoad(); emit(onChange); };
+
+  // ---------- Letzter Stand auf diesem Gerät, zum Lesen ohne Netz ----------
+  var LAST_KEY = "windrose-last";
+  function saveLast() { try { localStorage.setItem(LAST_KEY, JSON.stringify({ at: store.at, fields: store.fields, mail: store.user && store.user.email, entries: entries })); } catch (e) { /* kein Platz: geht auch ohne */ } }
+  function dropLast() { try { localStorage.removeItem(LAST_KEY); } catch (e) { /* egal */ } }
+  // Nur wer auf diesem Gerät noch angemeldet ist, sieht den letzten Stand.
+  function readLast() {
     try {
-      var raw = localStorage.getItem(DEMO_KEY);
-      if (raw) {
-        var parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) throw new Error("Ungültiger Demo-Datensatz");
-        entries = parsed;
-        // Einmalige gezielte Reparatur der sechs falschen Fristen; nur bei
-        // tatsächlicher Änderung zurückschreiben.
-        var repaired = migrateDemoDeadlines(entries);
-        var expanded = mergeDemoSeedAdditions(entries);
-        if (repaired || expanded) {
-          if (demoPersist() && expanded) markDemoSeedVersion();
-        }
-        return;
-      }
-    } catch (e) { /* ignore */ }
-    // Seed tief kopieren, damit Bearbeitungen den Seed nicht verändern
-    entries = (window.STANDORT_SEED || []).map(function (e) {
-      return Object.assign({}, e);
-    });
-    if (demoPersist()) markDemoSeedVersion();
+      var signedIn = Object.keys(localStorage).some(function (k) { return /^sb-.+-auth-token(\.0)?$/.test(k); });
+      var l = signedIn && JSON.parse(localStorage.getItem(LAST_KEY)); return l && Array.isArray(l.entries) ? l : null;
+    } catch (e) { return null; }
   }
-  function demoPersist() {
-    try { localStorage.setItem(DEMO_KEY, JSON.stringify(entries)); return true; }
-    catch (e) { return false; }
+
+  // ---------- Fehler ----------
+  function failure(kind, text, original) { var e = new Error(text); e.kind = kind; e.original = original; return e; }
+  function configError() { return failure("config", "Die Konfiguration ist unvollständig: config.js prüfen."); }
+  function connectionError(o) { return failure("connection", "Der Server antwortet nicht.", o); }
+  function netFail(r) { var s = r && typeof r.status === "number" ? r.status : 0; return s === 0 || s >= 500; }
+  function conflictError() { var e = new Error("Von der anderen Person geändert."); e.conflict = true; return e; }
+  function sbFail(res, text) {
+    var err = res.error || {}, msg = err.message || "";
+    if (err.code === "23514" && /status/.test(msg)) return new Error("Die Datenbank kennt «Warteliste» noch nicht. Kaio kann das freischalten.");
+    if (/row-level security|not allowed|permission/i.test(msg)) return new Error("Kein Zugriff: diese E-Mail ist nicht freigeschaltet.");
+    if (typeof res.status === "number" && netFail(res) || /failed to fetch|load failed|networkerror/i.test(msg)) return failure("connection", "Keine Verbindung. " + text, err);
+    return new Error(text + (msg ? " (" + msg + ")" : ""));
   }
+  function mayWrite() { if (!store.online) throw failure("connection", "Keine Verbindung: ändern geht erst wieder online."); }
 
   // ============================================================================
-  //  Init
+  //  Start
   // ============================================================================
-  function configError() {
-    var e = new Error("Konfiguration unvollständig oder fehlerhaft — config.js prüfen.");
-    e.kind = "config";
-    return e;
-  }
-
-  function connectionError(original) {
-    var e = new Error("Verbindung zum Server fehlgeschlagen");
-    e.kind = "connection";
-    e.original = original;
-    return e;
-  }
-
-  // Aktiver Erreichbarkeits-Check für den Fall „keine gespeicherte Session":
-  // GENAU EIN REST-Request gegen <url>/rest/v1/ mit Anon-Headern, hart nach ~5s
-  // via AbortController abgebrochen. 2xx oder 4xx-mit-gültigem-JSON = Server
-  // erreichbar (echte PostgREST-Antwort); Netzwerkfehler, Timeout oder 5xx =
-  // Verbindungsfehler. Kein Retry-Loop. Wirft im Fehlerfall (der Aufrufer
-  // verpackt das in einen connection-Error).
-  async function healthcheck(urlStr, keyStr) {
-    var base = urlStr.replace(/\/+$/, "");
-    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
-    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 5000) : null;
+  // Ohne gespeicherte Anmeldung merkt sonst niemand, dass der Server weg ist: eine Anfrage, höchstens 5 Sekunden.
+  async function healthcheck(url, key) {
+    var ctrl = new AbortController(), t = setTimeout(function () { ctrl.abort(); }, 5000);
     try {
-      var resp = await fetch(base + "/rest/v1/", {
-        method: "GET",
-        headers: { apikey: keyStr, Authorization: "Bearer " + keyStr },
-        signal: ctrl ? ctrl.signal : undefined
-      });
-      if (resp.status >= 500) throw new Error("Server-Fehler " + resp.status);
-      if (resp.status >= 200 && resp.status < 300) return; // erreichbar
-      if (resp.status >= 400 && resp.status < 500) {
-        // 4xx nur als erreichbar werten, wenn valides JSON zurückkommt (echte
-        // PostgREST-Fehlerantwort, nicht z.B. eine fremde HTML-Fehlerseite).
-        try { await resp.json(); return; }
-        catch (jsonErr) { throw new Error("Ungültige Antwort (" + resp.status + ")"); }
-      }
-      throw new Error("Unerwartete Antwort (" + resp.status + ")");
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+      var r = await fetch(url.replace(/\/+$/, "") + "/rest/v1/", { headers: { apikey: key, Authorization: "Bearer " + key }, signal: ctrl.signal });
+      if (r.status >= 200 && r.status < 300) return;
+      if (r.status >= 400 && r.status < 500) { await r.json(); return; }
+      throw new Error("Antwort " + r.status);
+    } finally { clearTimeout(t); }
   }
+  function within(p, ms) { return Promise.race([p, new Promise(function (_, no) { setTimeout(function () { no(new Error("Zu lange gewartet")); }, ms); })]); }
 
-  store.init = async function () {
-    var cfg = window.STANDORT_CONFIG;
-
-    // Demo-Modus AUSSCHLIESSLICH, wenn das Config-Objekt existiert UND beide
-    // Felder exakt leere Strings sind (der ausgelieferte Default). Jeder andere
-    // Zustand ist ein Konfigurationsfehler und blockiert die App — es gibt
-    // keinen stillen Demo-Fallback bei kaputter/teilweiser Konfiguration.
-    if (cfg && typeof cfg === "object" &&
-        cfg.supabaseUrl === "" && cfg.supabaseAnonKey === "") {
-      this.mode = "demo";
-      demoLoad();
-      return;
-    }
-
-    // Objekt fehlt ganz (config.js nicht geladen / Syntaxfehler) → Konfig-Fehler.
-    if (!cfg || typeof cfg !== "object") {
-      this.mode = "error";
-      throw configError();
-    }
-
-    // Nur eines der beiden Felder gesetzt / kein String → Konfig-Fehler.
-    var urlStr = typeof cfg.supabaseUrl === "string" ? cfg.supabaseUrl.trim() : "";
-    var keyStr = typeof cfg.supabaseAnonKey === "string" ? cfg.supabaseAnonKey.trim() : "";
-    if (!urlStr || !keyStr) {
-      this.mode = "error";
-      throw configError();
-    }
-
-    // URL muss eine gültige https-URL sein (mit new URL validiert).
-    try {
-      var parsed = new URL(urlStr);
-      if (parsed.protocol !== "https:") throw new Error("kein https");
-    } catch (e) {
-      this.mode = "error";
-      throw configError();
-    }
-
-    // Supabase-Modus. Bei konfigurierten Zugangsdaten NIEMALS still in den
-    // Demo-Modus zurückfallen — sonst würden Bearbeitungen lokal statt geteilt
-    // landen. Schlägt der Verbindungsaufbau fehl, blockiert die App mit Fehler.
-    this.mode = "supabase";
-    var self = this;
-    // Der gesamte Verbindungsaufbau liegt in EINER Fehlergrenze: Client-Erstellung,
-    // getSession (inkl. res.error — nicht schlucken), Erreichbarkeits-Check bzw.
-    // initialer Datenabgleich. Jeder Netzwerk-/Server-/Vendor-Fehler wird als
-    // err.kind = "connection" re-geworfen und blockiert die App; ein reiner
-    // Konfig-Fehler bleibt Konfig-Fehler. NIEMALS stiller Demo-Fallback.
-    try {
-      // supabase-js wird lokal aus vendor/ als <script> geladen (kein CDN zur
-      // Laufzeit). Fehlt der Global, ist etwas mit dem Vendor-Bundle nicht in
-      // Ordnung → als Verbindungsfehler behandeln (blockierender Bildschirm).
-      if (!window.supabase || typeof window.supabase.createClient !== "function") {
-        throw new Error("supabase-js (vendor) nicht geladen");
-      }
-      this.supabase = window.supabase.createClient(urlStr, keyStr, {
-        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
-      });
-
-      // Session wiederherstellen. getSession-Fehler NICHT schlucken: res.error
-      // prüfen, sonst rutscht ein kaputter/unerreichbarer Server als „kein
-      // Login" durch und die App zeigt fälschlich den Login-Screen.
-      var res = await this.supabase.auth.getSession();
-      if (res && res.error) throw res.error;
-      var session = res && res.data ? res.data.session : null;
-      this.user = session && session.user ? { email: session.user.email } : null;
-
-      // Auf Auth-Wechsel reagieren
-      this.supabase.auth.onAuthStateChange(function (_event, sess) {
-        var wasLoggedIn = !!self.user;
-        self.user = sess && sess.user ? { email: sess.user.email } : null;
-        emitAuth();
-        if (self.user && !wasLoggedIn) {
-          // Läuft ausserhalb der Init-Fehlergrenze (Login nach dem Start):
-          // Verbindungsfehler hier als fatal melden statt unbehandelt verpuffen.
-          self._afterLogin().catch(function (err) {
-            self.mode = "error";
-            emitFatal(err && err.kind ? err : connectionError(err));
-          });
-        }
-      });
-
-      if (this.user) {
-        // Bestehende Session: der initiale Datenabgleich deckt zugleich die
-        // Server-Erreichbarkeit ab — schlägt refetch fehl, wird der Fehler
-        // unten als Verbindungsfehler re-geworfen (statt App mit leerer Liste).
-        await this._afterLogin();
-      } else {
-        // Keine Session: getSession macht dann keinen Netzwerk-Request, ein
-        // falscher/unerreichbarer Server bliebe unbemerkt. Deshalb ein einzelner
-        // aktiver REST-Healthcheck mit Timeout, bevor der Login-Screen erscheint.
-        await healthcheck(urlStr, keyStr);
-      }
-    } catch (e) {
-      this.mode = "error";
-      // Konfig-Fehler bleiben Konfig-Fehler; alles andere (Netzwerk, Server,
-      // Vendor-Bundle, getSession/refetch/Healthcheck) → Verbindungsfehler.
-      if (e && e.kind === "config") throw e;
-      throw connectionError(e);
+  // early: wird gerufen, sobald der letzte Stand dieses Geräts gezeigt werden kann (noch vor der Antwort des Servers).
+  store.init = async function (early) {
+    var cfg = window.STANDORT_CONFIG, u, key;
+    // Demo nur, wenn beide Felder wirklich leer sind. Eine kaputte Konfiguration ist ein Fehler, nie still die Demo.
+    if (cfg && cfg.supabaseUrl === "" && cfg.supabaseAnonKey === "") { this.mode = "demo"; demoLoad(); return; }
+    this.mode = "error";
+    if (!cfg || typeof cfg !== "object") throw configError();
+    u = typeof cfg.supabaseUrl === "string" ? cfg.supabaseUrl.trim() : ""; key = typeof cfg.supabaseAnonKey === "string" ? cfg.supabaseAnonKey.trim() : "";
+    try { if (!key || new URL(u).protocol !== "https:") throw 0; } catch (e) { throw configError(); }
+    this.mode = "supabase"; this.fields = false; this.online = false;
+    var last = readLast();
+    if (last) { entries = last.entries; this.at = last.at; this.fields = !!last.fields; this.user = { email: last.mail || "" }; if (early) early(); }
+    try { await this.connect(u, key); }
+    catch (e) {
+      if (last && this.at) { this.online = false; emit(onChange); return; } // lesen geht weiter
+      this.mode = "error"; throw e && e.kind ? e : connectionError(e);
     }
   };
+
+  store.connect = async function (u, key) {
+    var self = this;
+    if (u) { this._u = u; this._key = key; }
+    if (!this.supabase) {
+      if (!window.supabase || typeof window.supabase.createClient !== "function") throw connectionError(new Error("supabase-js fehlt"));
+      this.supabase = window.supabase.createClient(this._u, this._key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+    }
+    var res = await within(this.supabase.auth.getSession(), 15000);
+    if (res && res.error) throw connectionError(res.error);
+    var s = res && res.data ? res.data.session : null; this.user = s && s.user ? { email: s.user.email } : null;
+    if (!this._listening) {
+      this._listening = true;
+      this.supabase.auth.onAuthStateChange(function (event, sess) {
+        var was = !!self.user; self.user = sess && sess.user ? { email: sess.user.email } : null;
+        if (event === "SIGNED_OUT") self._forget();
+        emit(onAuth);
+        // Nicht direkt im Aufruf: supabase-js hält währenddessen seine Sperre.
+        if (self.user && !was) setTimeout(function () { self._afterLogin().catch(function (e) { emit(onFatal, e && e.kind ? e : connectionError(e)); }); }, 0);
+      });
+    }
+    if (this.user) await within(this._afterLogin(), 20000);
+    else { this._forget(); await healthcheck(this._u, this._key); emit(onAuth); }
+  };
+  store._forget = function () { dropLast(); entries = []; this.at = null; this.online = false; emit(onChange); };
 
   store._afterLogin = async function () {
-    // Nach dem Login explizit prüfen, ob die E-Mail freigeschaltet ist.
-    // Nicht freigeschaltete Nutzer werden sofort wieder abgemeldet.
-    var allowed = await this._checkAllowed();
-    if (!allowed) {
-      this.notAllowed = true;
-      try { await this.supabase.auth.signOut(); } catch (e) {}
-      this.user = null;
-      entries = [];
-      emitAuth();
-      emitChange();
-      return;
+    if (!(await this._checkAllowed())) {
+      this.notAllowed = true; try { await this.supabase.auth.signOut(); } catch (e) { /* trotzdem abmelden */ }
+      this.user = null; this._forget(); emit(onAuth); return;
     }
-    this.notAllowed = false;
-    await this.refetch();
-    this._subscribeRealtime();
+    this.notAllowed = false; await this.refetch(); this._live(); emit(onAuth);
   };
-
-  // Allowlist-Mitgliedschaft prüfen (RLS-gesichert via rpc is_allowed(),
-  // Fallback: Lesezugriff auf allowed_users, den nur Freigeschaltete haben).
-  // WICHTIG: „konnte nicht prüfen" (Netzwerk/Server, supabase-js liefert das
-  // als aufgelöstes { error, status: 0 } bzw. 5xx) darf NICHT als „nicht
-  // freigeschaltet" gewertet werden — sonst wird ein legitimer User auf
-  // wackligem Netz still abgemeldet. Solche Fehler werfen in die Init-Grenze.
-  function isNetFailure(res) {
-    var s = res && typeof res.status === "number" ? res.status : 0;
-    return s === 0 || s >= 500;
-  }
+  // «Konnte nicht prüfen» ist etwas anderes als «nicht freigeschaltet»: sonst flöge bei schlechtem Netz jemand raus.
   store._checkAllowed = async function () {
-    var res;
-    try {
-      res = await this.supabase.rpc("is_allowed");
-    } catch (e) {
-      throw connectionError(e);
-    }
-    if (!res.error) return !!res.data;
-    if (isNetFailure(res)) throw connectionError(res.error);
-    // rpc existiert nicht o.ä. (z.B. 404) → Fallback über allowed_users
-    var q;
-    try {
-      q = await this.supabase.from("allowed_users").select("email").limit(1);
-    } catch (e) {
-      throw connectionError(e);
-    }
-    if (q.error) {
-      if (isNetFailure(q)) throw connectionError(q.error);
-      return false; // definitive Ablehnung (z.B. fehlende Berechtigung)
-    }
-    return !!q.data && q.data.length > 0;
+    var r = await this.supabase.rpc("is_allowed"); if (!r.error) return !!r.data; if (netFail(r)) throw connectionError(r.error);
+    var q = await this.supabase.from("allowed_users").select("email").limit(1); if (!q.error) return !!q.data && q.data.length > 0;
+    if (netFail(q)) throw connectionError(q.error); return false;
   };
 
-  // ---------- Supabase: Fehlerbehandlung ----------
-  function sbFail(error, fallbackMsg) {
-    var msg = fallbackMsg || "Etwas ist schiefgelaufen.";
-    if (error && error.message) {
-      if (/row-level security|not allowed|permission/i.test(error.message)) {
-        msg = "Kein Zugriff — diese E-Mail ist nicht freigeschaltet.";
-      } else {
-        msg = fallbackMsg + " (" + error.message + ")";
-      }
-    }
-    var e = new Error(msg);
-    e.original = error;
-    return e;
-  }
-
-  var fetchSeq = 0;
+  var seq = 0, timer = null;
   store.refetch = async function () {
-    if (this.mode !== "supabase") { emitChange(); return; }
-    var my = ++fetchSeq;
-    var res = await this.supabase.from("entries").select("*");
-    if (res.error) throw sbFail(res.error, "Einträge konnten nicht geladen werden.");
-    // Nur das jüngste Refetch-Ergebnis darf die Liste ersetzen (Race-Schutz).
-    if (my !== fetchSeq) return;
-    entries = res.data || [];
-    emitChange();
+    if (this.mode !== "supabase") { emit(onChange); return; }
+    var my = ++seq, r = await this.supabase.from("entries").select("*");
+    if (r.error) { var f = sbFail(r, "Die Einträge konnten nicht geladen werden."); if (f.kind === "connection" && my === seq) { this.online = false; emit(onChange); } throw f; }
+    if (my !== seq) return; // eine neuere Anfrage läuft schon
+    var rows = r.data || [], known = rows.length ? "website" in rows[0] : !(await this.supabase.from("entries").select("website").limit(1)).error;
+    entries = rows; this.fields = known; this.online = true; this.at = new Date().toISOString(); saveLast(); emit(onChange);
   };
-
-  var refetchTimer = null;
-  store._debouncedRefetch = function () {
-    var self = this;
-    if (refetchTimer) clearTimeout(refetchTimer);
-    refetchTimer = setTimeout(function () {
-      self.refetch().catch(function (e) {
-        if (SO.toast) SO.toast(e.message || "Aktualisierung fehlgeschlagen.", "error");
-      });
-    }, 250);
-  };
-
-  store._subscribeRealtime = function () {
-    if (this._channel || this.mode !== "supabase") return;
-    var self = this;
-    try {
-      this._channel = this.supabase
-        .channel("entries-realtime")
-        .on("postgres_changes", { event: "*", schema: "public", table: "entries" }, function () {
-          self._debouncedRefetch();
-        })
-        .subscribe();
-    } catch (e) { /* Realtime optional */ }
+  store.refetchSoon = function () { var self = this; clearTimeout(timer); timer = setTimeout(function () { self.refetch().catch(function () { /* der Hinweis steht oben in der App */ }); }, 250); };
+  store._live = function () {
+    if (this._channel) return; var self = this;
+    try { this._channel = this.supabase.channel("entries-realtime").on("postgres_changes", { event: "*", schema: "public", table: "entries" }, function () { self.refetchSoon(); }).subscribe(); }
+    catch (e) { /* ohne Live-Verbindung: neu geladen wird auch beim Zurückkommen */ }
   };
 
   // ============================================================================
-  //  CRUD
+  //  Schreiben. Jede Änderung nennt den Stand, den sie gesehen hat (updated_at): so überschreibt niemand Fremdes.
   // ============================================================================
   store.create = async function (input) {
-    var payload = cleanPayload(input);
-    if (this.mode === "demo") {
-      var now = new Date().toISOString();
-      var row = Object.assign({
-        id: uid(), status: "offen", archived: false, is_suggestion: false,
-        created_by: "demo", updated_by: "demo",
-        created_at: now, updated_at: now
-      }, payload);
-      entries.push(row);
-      if (!demoPersist()) {
-        entries.pop();
-        throw new Error("Konnte nicht lokal speichern (Speicher voll?).");
-      }
-      emitChange();
-      return row;
+    var p = clean(input, this.fields);
+    if (this.isDemo()) {
+      var t = new Date().toISOString(), row = Object.assign({ id: uid(), status: "offen", archived: false, is_suggestion: false, created_at: t, updated_at: t }, p);
+      demoSave(entries.concat(row)); return row;
     }
-    // created_by/updated_by werden serverseitig per Trigger aus der JWT-E-Mail
-    // gesetzt (nicht fälschbar). Client-Werte nur als Demo-Fallback (siehe oben).
-    var res = await this.supabase.from("entries").insert(payload).select().single();
-    if (res.error) throw sbFail(res.error, "Eintrag konnte nicht gespeichert werden.");
-    await this.refetch();
-    return res.data;
+    mayWrite(); var r = await this.supabase.from("entries").insert(p).select().single();
+    if (r.error) throw sbFail(r, "Der Eintrag wurde nicht gespeichert."); await this.refetch(); return r.data;
   };
-
-  // expectedUpdatedAt: Schutz vor "lost update" bei gleichzeitiger Bearbeitung.
-  // Im Supabase-Modus ist der Parameter PFLICHT — JEDER Schreibpfad (Formular,
-  // Statuswechsel, Archivieren) muss den zuletzt gesehenen updated_at-Wert
-  // mitgeben. Passt er nicht mehr, wird ein Konflikt-Fehler (err.conflict === true)
-  // geworfen, statt fremde Änderungen zu überschreiben.
-  store.update = async function (id, patch, expectedUpdatedAt) {
-    var payload = cleanPayload(patch);
-    if (this.mode === "demo") {
-      var e = this.getById(id);
-      if (!e) return null;
-      var before = Object.assign({}, e);
-      Object.assign(e, payload, { updated_at: new Date().toISOString(), updated_by: "demo" });
-      if (!demoPersist()) {
-        var idx = entries.indexOf(e);
-        if (idx !== -1) entries[idx] = before;
-        throw new Error("Konnte nicht lokal speichern (Speicher voll?).");
-      }
-      emitChange();
-      return e;
+  store.update = async function (id, patch, seen) {
+    var p = clean(patch, this.fields);
+    if (this.isDemo()) {
+      var e = this.getById(id); if (!e) return null; var n = Object.assign({}, e, p, { updated_at: new Date().toISOString() });
+      demoSave(entries.map(function (x) { return x === e ? n : x; })); return n;
     }
-    // Ohne Versionsstempel im geteilten Modus grundsätzlich ablehnen — sonst
-    // könnte ein Teilupdate stillschweigend fremde Änderungen überschreiben.
-    if (!expectedUpdatedAt) {
-      throw new Error("Interner Fehler: Änderung ohne Versionsstempel abgelehnt.");
-    }
-    // updated_by wird serverseitig per Trigger gesetzt (nicht fälschbar).
-    var res = await this.supabase.from("entries")
-      .update(payload).eq("id", id).eq("updated_at", expectedUpdatedAt).select();
-    if (res.error) throw sbFail(res.error, "Änderung konnte nicht gespeichert werden.");
-    if (!res.data || res.data.length === 0) {
-      var conflict = new Error("Von der anderen Person geändert.");
-      conflict.conflict = true;
-      throw conflict;
-    }
-    await this.refetch();
-    return res.data[0];
+    mayWrite(); if (!seen) throw new Error("Interner Fehler: Änderung ohne Stand abgelehnt.");
+    var r = await this.supabase.from("entries").update(p).eq("id", id).eq("updated_at", seen).select();
+    if (r.error) throw sbFail(r, "Die Änderung wurde nicht gespeichert."); if (!r.data || !r.data.length) throw conflictError();
+    await this.refetch(); return r.data[0];
   };
-
-  // Archivieren/Wiederherstellen ist ebenfalls ein Teilupdate und muss daher den
-  // aktuellen updated_at des Eintrags mitgeben (Lost-Update-Schutz).
-  store.setArchived = function (id, val) {
-    var e = this.getById(id);
-    var expected = e ? (e.updated_at || null) : null;
-    return this.update(id, { archived: !!val }, expected);
-  };
-
-  store.remove = async function (id, expectedUpdatedAt) {
-    if (this.mode === "demo") {
-      var before = entries;
-      entries = entries.filter(function (e) { return e.id !== id; });
-      if (!demoPersist()) {
-        entries = before;
-        throw new Error("Konnte nicht lokal speichern (Speicher voll?).");
-      } else {
-        var isSeed = (window.STANDORT_SEED || []).some(function (seedEntry) { return seedEntry.id === id; });
-        if (isSeed) {
-          try {
-            var deleted = JSON.parse(localStorage.getItem(DEMO_DELETED_SEED_KEY) || "[]");
-            if (!Array.isArray(deleted)) deleted = [];
-            if (deleted.indexOf(id) === -1) deleted.push(id);
-            localStorage.setItem(DEMO_DELETED_SEED_KEY, JSON.stringify(deleted));
-          } catch (err) {}
-        }
-      }
-      emitChange();
-      return;
-    }
-    if (!expectedUpdatedAt) {
-      throw new Error("Interner Fehler: Löschen ohne Versionsstempel abgelehnt.");
-    }
-    // Pfade vor dem Löschen merken. Zuerst die DB-Zeile mit Versionsschutz
-    // löschen; die Metadaten verschwinden per FK-Cascade. So bleiben bei einem
-    // DB-Fehler keine Anhang-Datensätze zurück, die auf gelöschte Dateien zeigen.
-    var listRes = await this.supabase.from("attachments").select("path").eq("entry_id", id);
-    if (listRes.error) throw sbFail(listRes.error, "Anhänge konnten nicht ermittelt werden.");
-    var paths = (listRes.data || []).map(function (a) { return a.path; });
-    var res = await this.supabase.from("entries").delete()
-      .eq("id", id).eq("updated_at", expectedUpdatedAt).select("id");
-    if (res.error) throw sbFail(res.error, "Eintrag konnte nicht gelöscht werden.");
-    if (!res.data || res.data.length === 0) {
-      var conflict = new Error("Von der anderen Person geändert.");
-      conflict.conflict = true;
-      throw conflict;
-    }
-    var cleanupWarning = "";
-    if (paths.length) {
-      try {
-        var rm = await this.supabase.storage.from("attachments").remove(paths);
-        if (rm.error) cleanupWarning = "Anhang-Dateien konnten nicht vollständig bereinigt werden.";
-      } catch (e) {
-        cleanupWarning = "Anhang-Dateien konnten nicht vollständig bereinigt werden.";
-      }
-    }
-    await this.refetch();
-    return { cleanupWarning: cleanupWarning };
+  store.remove = async function (id, seen) {
+    if (this.isDemo()) { demoSave(entries.filter(function (e) { return e.id !== id; })); return {}; }
+    mayWrite(); if (!seen) throw new Error("Interner Fehler: Löschen ohne Stand abgelehnt.");
+    // Erst die Zeile (die Anhänge verschwinden mit), dann die Dateien: so zeigt nie ein Anhang ins Leere.
+    var l = await this.supabase.from("attachments").select("path").eq("entry_id", id); if (l.error) throw sbFail(l, "Der Eintrag wurde nicht gelöscht.");
+    var paths = (l.data || []).map(function (a) { return a.path; }), r = await this.supabase.from("entries").delete().eq("id", id).eq("updated_at", seen).select("id");
+    if (r.error) throw sbFail(r, "Der Eintrag wurde nicht gelöscht."); if (!r.data || !r.data.length) throw conflictError();
+    var warning = ""; if (paths.length) { try { var rm = await this.supabase.storage.from("attachments").remove(paths); if (rm.error) throw rm.error; } catch (e) { warning = "Die angehängten Dateien blieben im Speicher."; } }
+    await this.refetch(); return { warning: warning };
   };
 
   // ============================================================================
-  //  Auth (nur Supabase)
+  //  Anmeldung
   // ============================================================================
   store.sendOtp = async function (email) {
-    var cfg = window.STANDORT_CONFIG || {};
-    // shouldCreateUser standardmäßig true; nach erstem Login beider Nutzer in
-    // config.js auf false setzen, damit keine neuen Konten mehr entstehen.
-    var res = await this.supabase.auth.signInWithOtp({
-      email: email,
-      options: {
-        shouldCreateUser: cfg.shouldCreateUser !== false,
-        emailRedirectTo: location.origin + location.pathname
-      }
-    });
-    if (res.error) throw sbFail(res.error, "Code konnte nicht gesendet werden.");
+    var r = await this.supabase.auth.signInWithOtp({ email: email, options: { shouldCreateUser: (window.STANDORT_CONFIG || {}).shouldCreateUser !== false, emailRedirectTo: location.origin + location.pathname } });
+    if (r.error) throw sbFail({ error: r.error }, "Der Link wurde nicht gesendet.");
   };
   store.verifyOtp = async function (email, token) {
-    var res = await this.supabase.auth.verifyOtp({ email: email, token: token, type: "email" });
-    if (res.error) throw sbFail(res.error, "Code ist ungültig oder abgelaufen.");
-    return res.data;
+    var r = await this.supabase.auth.verifyOtp({ email: email, token: token, type: "email" }); if (r.error) throw sbFail({ error: r.error }, "Der Code ist falsch oder abgelaufen.");
   };
   store.signOut = async function () {
-    if (this.mode !== "supabase") return;
-    var res = await this.supabase.auth.signOut();
-    if (res && res.error) throw sbFail(res.error, "Abmelden fehlgeschlagen.");
-    entries = [];
-    emitChange();
+    if (this.mode !== "supabase") return; var r = await this.supabase.auth.signOut(); if (r && r.error) throw sbFail({ error: r.error }, "Abmelden ging nicht."); this.user = null; this._forget();
   };
 
   // ============================================================================
-  //  Anhänge (nur Supabase)
+  //  Anhänge: privat gespeichert, Links gelten eine Stunde. In der Demo nur bis zum Neuladen.
   // ============================================================================
-  store.listAttachments = async function (entryId) {
-    if (this.mode !== "supabase") return [];
-    var res = await this.supabase.from("attachments")
-      .select("*").eq("entry_id", entryId).order("created_at", { ascending: true });
-    if (res.error) throw sbFail(res.error, "Anhänge konnten nicht geladen werden.");
-    return res.data || [];
+  store.files = async function (id) {
+    if (this.isDemo()) return demoFiles[id] || [];
+    if (!this.online) throw new Error("Anhänge gibt es erst wieder online.");
+    var r = await this.supabase.from("attachments").select("*").eq("entry_id", id).order("created_at", { ascending: true });
+    if (r.error) throw sbFail(r, "Die Anhänge konnten nicht geladen werden."); var l = r.data || []; if (!l.length) return [];
+    var s = await this.supabase.storage.from("attachments").createSignedUrls(l.map(function (a) { return a.path; }), 3600); if (s.error) throw sbFail({ error: s.error }, "Die Anhänge konnten nicht geladen werden.");
+    var by = {}; (s.data || []).forEach(function (x) { by[x.path] = x.signedUrl; });
+    return l.map(function (a) { return { id: a.id, path: a.path, filename: a.filename || a.path, url: by[a.path] || "" }; });
   };
-  store.uploadAttachment = async function (entryId, file) {
-    if (this.mode !== "supabase") throw new Error("Anhänge sind nur im geteilten Modus verfügbar.");
-    var safe = file.name.replace(/[^\w.\-]+/g, "_");
-    var path = entryId + "/" + Date.now() + "-" + safe;
-    var up = await this.supabase.storage.from("attachments").upload(path, file, {
-      cacheControl: "3600", upsert: false, contentType: file.type || undefined
-    });
-    if (up.error) throw sbFail(up.error, "Datei konnte nicht hochgeladen werden.");
-    var ins = await this.supabase.from("attachments")
-      .insert({ entry_id: entryId, path: path, filename: file.name }).select().single();
-    if (ins.error) {
-      // Aufräumen, falls DB-Eintrag scheitert. Auch das Ergebnis des Aufräumens
-      // prüfen: bleibt die Datei zurück (rm.error oder Ausnahme), verwaist sie im
-      // Storage → das explizit melden, inkl. Pfad, damit sie manuell entfernt
-      // werden kann.
-      try {
-        var rm = await this.supabase.storage.from("attachments").remove([path]);
-        if (rm && rm.error && SO.toast) {
-          SO.toast("Hochgeladene Datei blieb verwaist im Speicher: " + path, "error");
-        }
-      } catch (cleanupErr) {
-        if (SO.toast) SO.toast("Hochgeladene Datei blieb verwaist im Speicher: " + path, "error");
-      }
-      throw sbFail(ins.error, "Anhang konnte nicht gespeichert werden.");
-    }
-    return ins.data;
+  store.addFile = async function (id, file) {
+    if (this.isDemo()) { (demoFiles[id] = demoFiles[id] || []).push({ id: uid(), filename: file.name, url: URL.createObjectURL(file) }); return; }
+    mayWrite(); var box = this.supabase.storage.from("attachments"), path = id + "/" + Date.now() + "-" + file.name.replace(/[^\w.\-]+/g, "_");
+    var up = await box.upload(path, file, { cacheControl: "3600", upsert: false, contentType: file.type || undefined }); if (up.error) throw sbFail({ error: up.error }, "Die Datei wurde nicht hochgeladen.");
+    var ins = await this.supabase.from("attachments").insert({ entry_id: id, path: path, filename: file.name }).select().single(); if (!ins.error) return;
+    var left = true; try { left = !!(await box.remove([path])).error; } catch (e) { /* bleibt liegen */ }
+    throw sbFail(ins, "Der Anhang wurde nicht gespeichert." + (left ? " Übrig blieb im Speicher: " + path : ""));
   };
-  store.signedUrl = async function (path) {
-    var res = await this.supabase.storage.from("attachments").createSignedUrl(path, 3600);
-    if (res.error) throw sbFail(res.error, "Link konnte nicht erstellt werden.");
-    return res.data.signedUrl;
+  store.removeFile = async function (id, file) {
+    if (this.isDemo()) { URL.revokeObjectURL(file.url); demoFiles[id] = (demoFiles[id] || []).filter(function (f) { return f.id !== file.id; }); return; }
+    mayWrite(); var r = await this.supabase.storage.from("attachments").remove([file.path]); if (r.error) throw sbFail({ error: r.error }, "Die Datei wurde nicht gelöscht.");
+    var d = await this.supabase.from("attachments").delete().eq("id", file.id); if (d.error) throw sbFail(d, "Der Anhang wurde nicht gelöscht.");
   };
-  store.removeAttachment = async function (att) {
-    // Erst die Datei aus dem Storage entfernen; scheitert das, bleibt der
-    // DB-Eintrag erhalten (kein verwaister Datensatz) und der Fehler wird gemeldet.
-    var rm = await this.supabase.storage.from("attachments").remove([att.path]);
-    if (rm.error) throw sbFail(rm.error, "Anhang-Datei konnte nicht gelöscht werden.");
-    var del = await this.supabase.from("attachments").delete().eq("id", att.id);
-    if (del.error) throw sbFail(del.error, "Anhang konnte nicht gelöscht werden.");
-  };
-
 })(window.SO);

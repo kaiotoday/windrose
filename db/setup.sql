@@ -267,7 +267,8 @@ alter table public.entries       enable row level security;
 alter table public.attachments   enable row level security;
 
 -- ALLE bestehenden Policies auf diesen drei Tabellen restlos entfernen, BEVOR
--- unsere restriktiven neu angelegt werden. RLS-Policies OR-verknüpfen sich: -- eine übrig gebliebene freizügige Policy (z.B. „for all to public using (true)")
+-- unsere restriktiven neu angelegt werden. RLS-Policies OR-verknüpfen sich:
+-- eine übrig gebliebene freizügige Policy (z.B. „for all to public using (true)")
 -- würde die restriktiven aushebeln. Der Loop erwischt auch fremd benannte Policies.
 do $$
 declare
