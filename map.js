@@ -44,7 +44,7 @@ window.SO = window.SO || {};
     function P(x, y) { return [(x - cx) * z + w0 / 2, (y - cy) * z + h0 / 2]; }
 
     // ---------- Strassen ----------
-    var gl = null, streets = "none", timer = 0; // none, load, ready, off
+    var gl = null, streets = "none", timer = 0, why = ""; // none, load, ready, off
     function file(tag, url) {
       return new Promise(function (yes, no) {
         var n = document.createElement(tag); if (tag === "link") { n.rel = "stylesheet"; n.href = url; } else n.src = url;
@@ -55,7 +55,10 @@ window.SO = window.SO || {};
     // Der Stil des Anbieters in unseren Farben: graues Land, Wasser und Schrift wie bei den Umrissen, Ortsnamen auf Deutsch.
     function paint(style) {
       var land = color("--land"), water = color("--water"), road = color("--road"), name = color("--mapname"), soft = color("--mapsoft");
+      delete style.sprite; // die kleinen Symbole des Anbieters stören neben den Nadeln
       style.layers.forEach(function (l) {
+        if (l.layout) Object.keys(l.layout).forEach(function (k) { if (/^icon-/.test(k)) delete l.layout[k]; });
+        ["fill-pattern", "line-pattern", "background-pattern"].forEach(function (k) { if (l.paint) delete l.paint[k]; });
         var p = l.paint = l.paint || {}, src = l["source-layer"] || "", t = l.layout && l.layout["text-field"];
         if (l.type === "background") p["background-color"] = land;
         else if (l.type === "fill") { delete p["fill-pattern"]; delete p["fill-outline-color"]; p["fill-color"] = src === "water" ? water : soft; if (src !== "water") p["fill-opacity"] = src === "building" ? 0.9 : 0.5; }
@@ -75,8 +78,8 @@ window.SO = window.SO || {};
         gl = new window.maplibregl.Map(Object.assign({ container: $(".streets"), style: paint(await r.json()), interactive: false, attributionControl: false, fadeDuration: 0, maxZoom: 20 }, camera()));
         // Erst eine geladene Kachel zählt: der Stil allein wäre eine leere Fläche.
         gl.on("data", function (e) { if (e.tile && streets !== "ready") { clearTimeout(timer); streets = "ready"; note(false); draw(); } });
-        gl.on("error", function () { if (streets !== "ready") note(true); });
-      } catch (e) { clearTimeout(timer); streets = "off"; note(true); setTimeout(function () { streets = "none"; }, 20000); clamp(); draw(); }
+        gl.on("error", function (e) { why = String(e.error && e.error.message || e.error); if (streets !== "ready") note(true); });
+      } catch (e) { why = e.message; clearTimeout(timer); streets = "off"; note(true); setTimeout(function () { streets = "none"; }, 20000); clamp(); draw(); }
     }
     dark.addEventListener("change", function () { if (!gl) return; fetch(STYLE_URL).then(function (r) { return r.json(); }).then(function (s) { gl.setStyle(paint(s)); }).catch(function () { /* alte Farben bleiben */ }); });
 
@@ -174,7 +177,8 @@ window.SO = window.SO || {};
     });
     box.addEventListener("click", function (ev) {
       var b = ev.target.closest("[data-z],[data-fit],[data-done],[data-c]"); if (!b) return;
-      if (b.dataset.z) zoomAt(+b.dataset.z, [w0 / 2, h0 / 2]); else if ("fit" in b.dataset) fit(es); else if ("done" in b.dataset) endPick(); else group(b);
+      if (b.dataset.z) { var o = S.sel && W.get(S.sel), op = o && hasPos(o) ? P(X(o.lng), Y(o.lat)) : null; zoomAt(+b.dataset.z, op && op[0] > 0 && op[1] > 0 && op[0] < w0 && op[1] < h0 ? op : [w0 / 2, h0 / 2]); } // der offene Eintrag bleibt im Bild
+      else if ("fit" in b.dataset) fit(es); else if ("done" in b.dataset) endPick(); else group(b);
     });
     // Liste einer Gruppe, die nächste Frist zuoberst
     function group(b) {
@@ -189,7 +193,7 @@ window.SO = window.SO || {};
     function endPick() { onPick = null; if (before) { cx = before[0]; cy = before[1]; z = before[2]; before = null; clamp(); } else fit(es); $(".pickbar").hidden = true; box.classList.remove("picking"); pick = null; draw(); W.picked(); }
 
     return {
-      pins: function (l) { es = l.filter(hasPos); cpop.hidden = true; draw(); }, size: size, draw: draw, state: function () { return { z: z, streets: streets, picking: !!onPick }; },
+      pins: function (l) { es = l.filter(hasPos); cpop.hidden = true; draw(); }, size: size, draw: draw, state: function () { return { z: z, streets: streets, why: why, picking: !!onPick }; },
       closeGroup: function () { var o = !cpop.hidden; cpop.hidden = true; return o; },
       pick: function (cb, init) { var known = fitted; size(); before = known ? [cx, cy, z] : null; onPick = cb; pick = init; $(".pickbar").hidden = false; box.classList.add("picking"); size(); if (init) fly(X(init[1]), Y(init[0]), Math.max(z, 600)); else draw(); },
       endPick: endPick,

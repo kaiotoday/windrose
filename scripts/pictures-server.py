@@ -27,7 +27,7 @@ HOLD = '<img src="/slow?ms=%d&run=%s" alt="" style="position:absolute;width:1px;
 BEFORE = """<script>(function(){var q=new URLSearchParams(location.search),t=q.get("theme"),db=q.get("db");localStorage.clear();
 if(t){var mm=window.matchMedia.bind(window);window.matchMedia=function(s){return/prefers-color-scheme/.test(s)?{matches:t==="dark",addEventListener:function(){}}:mm(s)}}
 var f=window.fetch.bind(window),P=[{display_name:"Paris, Frankreich",lat:"48.8566",lon:"2.3522",address:{city:"Paris",country:"Frankreich"}},{display_name:"Paris, Texas",lat:"33.66",lon:"-95.55",address:{city:"Paris",country:"USA"}}];window.wrAsked=[];
-window.fetch=function(u,o){u=String(u);if(u.indexOf("nominatim")>=0){wrAsked.push(u);return Promise.resolve({ok:true,json:function(){return Promise.resolve(u.indexOf("/reverse")>=0?{address:{town:"Zürich",country:"Schweiz"}}:/q=Nirgendwo/.test(u)?[]:P)}})}
+window.fetch=function(u,o){if(typeof u!=="string")return f(u,o);if(u.indexOf("nominatim")>=0){wrAsked.push(u);return Promise.resolve({ok:true,json:function(){return Promise.resolve(u.indexOf("/reverse")>=0?{address:{town:"Zürich",country:"Schweiz"}}:/q=Nirgendwo/.test(u)?[]:P)}})}
 if(u.indexOf("nirgends.example.org")>=0)return window.wrServer.down?Promise.reject(new TypeError("Failed to fetch")):Promise.resolve({status:200});return f(u,o)};
 if(db){window.wrDb=db;if(db!=="out")localStorage.setItem("sb-x-auth-token","{}")}})();</script>"""
 FAKE = """;(function(){var neu=["organiser","contact_name","contact_role","contact_email","contact_phone","contact_lang","contact_note","last_contact","website","answer_by","pay_by","setup_at","cost_items","currency"],alt=window.wrDb==="old";
@@ -40,7 +40,8 @@ DRIVER = """<script>
 function c(q){var n=[].find.call(document.querySelectorAll(q),function(x){return x.offsetWidth});if(n)n.click();else window.__report("ERROR","missing "+q)}
 var act={filter:function(){c(".fbtn")},"new":function(){c("[data-new]")},group:function(){c(".pin.many")},near:function(){c("[data-near]")},zoom:function(){c('[data-z="1.7"]')},next:function(){c('[data-m="1"]')},menu:function(){c("[data-acct]")},all:function(){c("#start [data-more]")},contact:function(){document.querySelector("#detail .who").scrollIntoView()},down:function(){document.querySelector("#form details").open=true;document.querySelector("#form .pform")&&document.querySelector("#form .pform").scrollIntoView()}};
 ["start","map","list","cal"].forEach(function(v){act[v]=function(){c('[data-go="'+v+'"]:not(.brand)')}});
-var i=0;function next(){if(i<steps.length){var s=steps[i++];if(/^demo-/.test(s))SO.app.detail(s);else act[s]();setTimeout(next,350)}}setTimeout(next,500)})();
+var i=0;function next(){if(i<steps.length){var s=steps[i++];if(/^demo-/.test(s))SO.app.detail(s);else act[s]();setTimeout(next,350)}}setTimeout(next,500);
+if(steps.indexOf("zoom")>=0)[3,6,9,14].forEach(function(t){setTimeout(function(){window.__report("MAP",t+"s "+JSON.stringify(SO.app.map().state()))},t*1000)})})();
 </script>"""
 
 DONE = set()  # Prüfungen (?run=name), deren Ergebnis da ist: die Seite muss nicht länger warten

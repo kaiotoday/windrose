@@ -1,0 +1,61 @@
+#!/bin/bash
+# Die ganze Prüfung: Syntax, Datenschicht, Start ohne Netz, SQL, Texte und Klicks im Browser.
+# Alles im Demo-Modus oder gegen Attrappen, nie gegen die echte Datenbank. Ende 0 heisst: nichts ist rot.
+# Die Klicks brauchen ein offenes Workbench-Fenster (kw shot). WINDROSE_OHNE_BROWSER=1 lässt sie weg und sagt es.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+bad=0; T=$(mktemp -d "${TMPDIR:-/tmp}/wr-test.XXXXXX"); server=
+trap '[ -n "$server" ] && kill "$server" 2>/dev/null' EXIT
+part() { echo "== $1"; }
+fail() { bad=1; echo "FEHLER $1"; }
+
+part "Syntax"
+for f in config.js data.js europa.js map.js app.js sw.js seed.js demo/seed-demo.js scripts/*.js; do node --check "$f" || fail "$f"; done
+for f in scripts/*.sh; do bash -n "$f" || fail "$f"; done
+python3 -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' scripts/pictures-server.py || fail "pictures-server.py"
+python3 -m json.tool manifest.json >/dev/null || fail "manifest.json"
+
+part "Texte"
+APP="index.html app.js data.js map.js europa.js sw.js styles.css manifest.json demo/seed-demo.js"
+python3 - $APP <<'P' || bad=1
+import re, sys
+bad = 0
+names = re.findall(r"\(([A-Z]\w+) & ([A-Z]\w+),", open("CLAUDE.md", encoding="utf-8").read())
+names = [n for pair in names[:1] for n in pair]
+for f in sys.argv[1:]:
+    t = open(f, encoding="utf-8").read()
+    if "\u2014" in t or "\u2013" in t: bad = 1; print("FEHLER langer Strich in", f)
+    for m in re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", t):
+        if not m.endswith("example.org"): bad = 1; print("FEHLER Mailadresse in", f)
+    for n in names:
+        if re.search(r"\b%s\b" % n, t): bad = 1; print("FEHLER Name einer Nutzerin oder eines Nutzers in", f)
+    if "service_role" in t: bad = 1; print("FEHLER Schlüsselwort service_role in", f)
+if not names: bad = 1; print("FEHLER die Namen für die Prüfung stehen nicht mehr in CLAUDE.md")
+if "seed.js\"" in open("index.html", encoding="utf-8").read().replace("demo/seed-demo.js", ""): bad = 1; print("FEHLER index.html lädt die echten Beispieldaten")
+print("Texte: " + ("schlecht" if bad else "gut")); sys.exit(bad)
+P
+
+part "Datenschicht";     node scripts/test-data.js || bad=1
+part "Start ohne Netz";  node scripts/test-sw.js || bad=1
+part "SQL";              bash scripts/test-sql.sh || bad=1
+
+part "Klicks im Browser"
+KW="${KW:-/Users/maerek/Developer/kaio-workbench/bin/kw}"
+if [ "${WINDROSE_OHNE_BROWSER:-}" = 1 ]; then echo "Klicks: NICHT GEPRÜFT (abgeschaltet)"
+elif [ ! -x "$KW" ]; then fail "kw fehlt: Klicks nicht geprüft"
+else
+  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+  : > "$T/log"; python3 scripts/pictures-server.py "$port" "$T" "$T/log" & server=$!
+  for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null "http://127.0.0.1:$port/app/" && break; sleep 0.3; done
+  one() { # Name, Seite: bis zu zwei Versuche, das Bild selbst zählt nicht, nur das Ergebnis im Protokoll
+    local p; for i in 1 2; do p=$("$KW" shot "http://127.0.0.1:$port$2&hold=30000&run=$1" --name "full-test-$1" --wait 45 2>&1 | tail -1); [ -f "$p" ] && { mv "$p" "$T/" ; return; }; done; echo "$1: $p" >> "$T/none"; }
+  phone() { echo "/phones?u=/app/?$(echo "$1&hold=30000&run=$2" | sed 's/&/%26/g')"; }
+  one ui-hell "/app/?test=ui&theme=light" & a=$!; one ui-dunkel "/app/?test=ui&theme=dark" & b=$!; wait $a $b
+  one handy-hell "$(phone 'test=ui&theme=light' handy-hell)" & a=$!; one handy-dunkel "$(phone 'test=ui&theme=dark' handy-dunkel)" & b=$!; wait $a $b
+  one db-new "/app/?test=db&db=new" & a=$!; one db-old "/app/?test=db&db=old" & b=$!; wait $a $b
+  one db-out "/app/?test=db&db=out" & a=$!; one db-off "/app/?test=db&db=off" & b=$!; wait $a $b
+  grep -E "^(TEST|ERROR)" "$T/log"; [ -f "$T/none" ] && cat "$T/none"
+  n=$(grep -c "^TEST" "$T/log"); [ "$n" -ge 8 ] || fail "nur $n von 8 Browserprüfungen haben geantwortet (ist ein Workbench-Fenster offen?)"
+  grep -E "^TEST" "$T/log" | grep -vq ", 0 bad" && fail "Klickprüfung"; grep -q "^ERROR" "$T/log" && fail "Fehler in der Konsole"
+fi
+[ $bad = 0 ] && echo "ALLES GUT" || echo "ROT"; exit $bad

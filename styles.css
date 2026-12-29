@@ -130,7 +130,12 @@ body{font-size:16px}h1,h2,h3{letter-spacing:-.02em}input::placeholder,textarea::
 [data-view=start] #start>section{min-width:0}.head{min-width:0}.offline{display:flex;align-items:center;justify-content:center;gap:4px 16px;flex-wrap:wrap;padding:4px 16px;min-height:44px;background:var(--ink);color:var(--bg);font-size:14px}.offline .link{min-height:36px;padding:6px 0}
 #load{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;background:var(--bg);color:var(--ink2);font-weight:600}#load .sq{fill:var(--ink)}#load .nd{fill:var(--sig)}
 .none{padding:24px 0}.none h2{font-size:32px;line-height:1.1;font-weight:700}.cnt b.now{font-size:44px;line-height:1;letter-spacing:-.04em;margin:20px 0 0}.blk>.link{min-height:44px;font-size:14px}
-.streets{position:absolute;inset:0;visibility:hidden}.near .streets{visibility:visible}.near .world g{display:none}.near .mkey{display:none}.credit,.mnote{position:absolute;z-index:4;left:0;bottom:0;padding:3px 8px;background:var(--card);color:var(--ink2);font-size:12px}.mnote{left:16px;bottom:16px;padding:8px 12px;border:1px solid var(--ink);color:var(--ink);font-size:14px;max-width:calc(100% - 220px)}
+.mapbox .streets{position:absolute;inset:0;visibility:hidden}.mapbox.near .streets{visibility:visible}.near .world g{display:none}.near .mkey{display:none}.credit,.mnote{position:absolute;z-index:4;left:0;bottom:0;padding:3px 8px;background:var(--card);color:var(--ink2);font-size:12px}.mnote{left:16px;bottom:16px;padding:8px 12px;border:1px solid var(--ink);color:var(--ink);font-size:14px;max-width:calc(100% - 220px)}
 .maplibregl-canvas{position:absolute;left:0;top:0}.mapbox:focus-visible{outline-offset:-4px}.busy .track,.busy .res{opacity:.6}
 .res .n2{grid-template-columns:repeat(2,1fr)}.seg [aria-pressed=true]{color:var(--ink);background:var(--soft)}.hits p{margin:0}
 @media(max-width:899px){.top{padding-top:env(safe-area-inset-top);height:calc(56px + env(safe-area-inset-top))}.sheet{padding-bottom:env(safe-area-inset-bottom)}.mnote{bottom:76px;max-width:calc(100% - 32px)}}
+/* Leeres Datum: Safari zeigt sonst das heutige in Hellblau, als wäre es eingetragen. */
+input[type=date].nil:not(:focus)::-webkit-datetime-edit{opacity:0}
+legend{padding:0}
+@media(max-width:899px){.sh .sd .now{font-size:14px;margin:0 -4px;z-index:1;position:relative;padding:7px 0}.sh .mo:has(+.now),.sh .now+.mo{visibility:hidden}}
+.mapbox.near .lab{background:var(--card);padding:1px 6px;border-radius:2px;text-shadow:none}

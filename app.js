@@ -365,10 +365,11 @@
       (q ? '<div class="acts"><a class="btn" href="https://maps.google.com/?q=' + q + '" target="_blank" rel="noopener">Google Maps</a><a class="btn" href="https://maps.apple.com/?ll=' + q + "&amp;q=" + encodeURIComponent(e.name || "Ort") + '" target="_blank" rel="noopener">Apple Maps</a></div>' : "") + "</section>" +
       '<section><h3>Anhänge</h3><p class="hint">PDF und Bilder bis 10 MB.' + (store.isDemo() ? " In der Demo bleiben sie nur bis zum Neuladen." : "") + '</p><div id="files">' + (files.id === id ? fileList() : '<p class="hint">Wird geladen</p>') + '</div><div class="acts"><label class="btn file">Datei wählen<input type="file" id="file" accept="application/pdf,image/png,image/jpeg,image/gif,image/webp"></label></div></section>' +
       '<div class="foot"><button class="btn" data-a="edit">Bearbeiten</button>' + (e.is_suggestion && !e.archived ? "" : '<button class="btn" data-a="archive">' + (e.archived ? "Wiederherstellen" : "Archivieren") + "</button>") + (e.is_suggestion ? "" : '<button class="btn" data-a="again">Fürs nächste Jahr übernehmen</button>') + '<button class="btn quiet del" data-a="del">Löschen</button></div></div>';
-    if (keep) { Object.keys(typed).forEach(function (k) { $("#" + k).value = typed[k]; }); box.scrollTop = top; var f = hold && $(hold, box); if (f) f.focus({ preventScroll: true }); mark(); }
-    else { open("detail"); mark(); map.show(e); loadFiles(id); }
+    if (keep) { Object.keys(typed).forEach(function (k) { $("#" + k).value = typed[k]; }); blanks(box); box.scrollTop = top; var f = hold && $(hold, box); if (f) f.focus({ preventScroll: true }); mark(); }
+    else { blanks(box); open("detail"); mark(); map.show(e); loadFiles(id); }
   }
   function hasPos(e) { return SO.hasPos(e); }
+  function blanks(box) { $$("input[type=date]", box).forEach(function (i) { i.classList.toggle("nil", !i.value); }); }
 
   // ============================================================================
   //  Formular: Name, Ort und Frist genügen, der Rest ist aufklappbar
@@ -391,7 +392,7 @@
       (F ? '<details class="pform"' + (e && (e.contact_name || e.contact_email || e.contact) ? " open" : "") + '><summary>Kontaktperson</summary><div class="fgrid"><label class="wide">Name<input id="f-contact_name" list="people" autocomplete="off" value="' + v("contact_name") + '"><datalist id="people">' + people().map(function (p) { return '<option value="' + esc(p.contact_name) + '">' + esc(p.organiser) + "</option>"; }).join("") + "</datalist></label>" + PF.map(function (f) { return inp(f[0], f[1], f[2]); }).join("") + '<label class="wide">Abgemacht<textarea id="f-contact_note" rows="2">' + v("contact_note") + "</textarea></label>" + (e && e.contact ? inp("contact", "Früher notiert", "text", "wide") : "") + "</div></details>" +
         '<details class="cform"' + (e && (c.length || e.cost) ? " open" : "") + '><summary>Kosten</summary>' + (e && e.cost ? inp("cost", "Früher notiert") : "") + '<label>Währung<select id="f-currency"><option>CHF</option><option' + (e && (e.currency || (/€|EUR/.test(e.cost) ? "EUR" : "")) === "EUR" ? " selected" : "") + '>EUR</option></select></label><div class="crows"></div><button type="button" class="btn quiet" data-a="crow">' + icon("plus", 18) + 'Posten dazu</button><p class="csum"></p></details>' : "") +
       '<p class="err" role="alert" hidden></p><div class="foot"><button class="btn main">Speichern</button><button type="button" class="btn quiet" data-close>Abbrechen</button></div></form>';
-    if (F) { (c.length ? c : [["Standgebühr", ""], ["Strom", ""], ["Kaution", ""]]).forEach(crow); csum(); } pos();
+    if (F) { (c.length ? c : [["Standgebühr", ""], ["Strom", ""], ["Kaution", ""]]).forEach(crow); csum(); } pos(); blanks($("#form"));
   }
   function crow(c) { $("#form .crows").insertAdjacentHTML("beforeend", '<div class="crow"><input aria-label="Posten" value="' + esc(c[0]) + '"><input aria-label="Betrag" inputmode="decimal" value="' + esc(c[1]) + '"></div>'); }
   function num(s) { s = String(s).trim().replace(/[\u2019'\s]/g, "").replace(",", "."); return /^[+-]?\d+(\.\d+)?$/.test(s) ? Number(s) : NaN; }
@@ -530,7 +531,7 @@
     document.addEventListener("change", function (ev) { if (ev.target.id === "file") { var f = ev.target.files[0]; ev.target.value = ""; upload(f); } else if (ev.target.closest(".cform")) csum(); });
     document.addEventListener("submit", function (ev) { ev.preventDefault(); if (ev.target.closest("#gate")) signIn(ev.target); else save(); });
     document.addEventListener("input", function (ev) {
-      var i = ev.target, k; if (i.type === "search") { S.q = i.value.trim().toLowerCase(); return render(); } if (!i.closest("#form")) return; if (i.id !== "f-where") S.dirty = true;
+      var i = ev.target, k; if (i.type === "date") i.classList.toggle("nil", !i.value); if (i.type === "search") { S.q = i.value.trim().toLowerCase(); return render(); } if (!i.closest("#form")) return; if (i.id !== "f-where") S.dirty = true;
       if (i.id === "f-contact_name") { k = people().find(function (p) { return p.contact_name === i.value; }); if (k) PF.forEach(function (f) { if (f[0] !== "last_contact") fv(f[0]).value = k[f[0]] || ""; }); }
       else if (i.id === "f-where") { if (/goo\.gl|apple\.co\//i.test(i.value) || coords(i.value.trim()) && /[@=!]|\.\d{2,}$/.test(i.value.trim())) geo(); } else if (/^f-(city|country)$/.test(i.id)) { S.auto = !fv("city").value && !fv("country").value; pos(); } else if (/^f-(lat|lng)$/.test(i.id)) pos(); else if (i.closest(".cform")) csum();
     });
