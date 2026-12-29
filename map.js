@@ -90,10 +90,10 @@ window.SO = window.SO || {};
     }
     function fly(x, y, nz) {
       cancelAnimationFrame(raf);
-      if (W.reduce || !fitted) { cx = x; cy = y; z = nz; fitted = true; clamp(); return draw(); }
+      if (W.calm() || !fitted) { cx = x; cy = y; z = nz; fitted = true; clamp(); return draw(); }
       var a = [cx, cy, Math.log(z)], b = [x, y, Math.log(nz)], t0 = performance.now();
       (function f(t) {
-        var k = Math.max(0, Math.min(1, (t - t0) / 320)), q = 1 - Math.pow(1 - k, 3);
+        var k = Math.max(0, Math.min(1, (t - t0) / 300)), q = 1 - Math.pow(1 - k, 3);
         cx = a[0] + (b[0] - a[0]) * q; cy = a[1] + (b[1] - a[1]) * q; z = Math.exp(a[2] + (b[2] - a[2]) * q); clamp(); draw(); if (k < 1) raf = requestAnimationFrame(f);
       })(t0);
     }
@@ -120,6 +120,27 @@ window.SO = window.SO || {};
       }
       return (cc = cl);
     }
+    // Bewegte Nadeln: draw() baut sie bei jedem Bild neu, darum läuft jede Bewegung nach der Uhr weiter statt von vorn.
+    var route = world.querySelector(".route"), intro = 0, split = {}, last0 = {}, chosen = { id: null, t: 0 };
+    function replay(n, frames, ms, wait, t0) { var t = performance.now() - t0, a = t < ms + wait && W.move(n, frames, ms, wait); if (a) a.currentTime = t; }
+    function living(cl) {
+      var now = performance.now(), by = {}, of = {}, first = (es.slice().sort(W.near)[0] || {}).id, home = null, all = intro > 0 && now - intro < 600;
+      cl.forEach(function (c) { c.k = c.es.map(function (e) { return e.id; }).join(" "); by[c.k] = c; c.es.forEach(function (e) { of[e.id] = c; if (e.id === first) home = c; }); var o = last0[c.es[0].id]; if (o && o.es.length > c.es.length) split[c.k] = { x: o.x, y: o.y, t: now }; });
+      last0 = of; if (chosen.id !== S.sel) chosen = { id: S.sel, t: now };
+      var order = all && home ? cl.slice().sort(function (a, b) { return Math.hypot(a.x - home.x, a.y - home.y) - Math.hypot(b.x - home.x, b.y - home.y); }) : [];
+      [].forEach.call(pins.children, function (n) {
+        var k = n.dataset.id || n.dataset.c, c = by[k], o = split[k]; if (!c) return;
+        if (all && home) replay(n, [{ opacity: 0, transform: "scale(.3)" }, { opacity: 1, transform: "none" }], 200, Math.min(300, order.indexOf(c) * 20), intro); // von der nächsten Frist nach aussen
+        else if (o) replay(n, [{ transform: "translate(" + ((o.x - c.x) * z).toFixed(1) + "px," + ((o.y - c.y) * z).toFixed(1) + "px) scale(.7)" }, { transform: "none" }], 220, 0, o.t); // aus der Gruppe heraus
+        else if (k === chosen.id) replay(n, [{ transform: "scale(.7)" }, { transform: "none" }], 200, 0, chosen.t); // die gewählte wächst
+      });
+      Object.keys(split).forEach(function (k) { if (now - split[k].t > 220) delete split[k]; });
+    }
+    // Die geplante Reise zeichnet sich einmal, wenn die Karte zum ersten Mal erscheint.
+    function drawRoute(d) {
+      route.setAttribute("d", d); if (route.getAnimations) route.getAnimations().forEach(function (a) { a.cancel(); }); if (!d || !intro || performance.now() - intro > 600) return;
+      var len = Math.ceil(route.getTotalLength()) + 8, dash = len + "px " + len + "px"; replay(route, [{ strokeDasharray: dash, strokeDashoffset: len + "px" }, { strokeDasharray: dash, strokeDashoffset: "0px" }], 300, 260, intro);
+    }
     function draw() {
       if (!w0) return;
       if (z >= STREETS_LOAD) loadStreets();
@@ -140,6 +161,7 @@ window.SO = window.SO || {};
         var g0 = c.r + 6, w = String(e.name || "").length * 7.6 + 8, r = [p[0] + g0, p[1] - 11, p[0] + g0 + w, p[1] + 11], l = [p[0] - g0 - w, p[1] - 11, p[0] - g0, p[1] + 11], side = free(r, k) ? "r" : free(l, k) ? "l" : ""; if (side) taken.push(side === "r" ? r : l);
         return '<button class="pin s-' + s + (e.is_suggestion ? " sug" : "") + " " + u + '" data-id="' + esc(e.id) + '" ' + pos + ' aria-label="' + esc(e.name + ", " + W.place(e) + ", " + SO.ST[s]) + '">' + W.kind(e, 17) + (side ? '<span class="lab ' + side + '">' + esc(e.name) + "</span>" : "") + "</button>";
       }).join("") + (pick ? '<span class="drop" style="left:' + P(X(pick[1]), 0)[0] + "px;top:" + P(0, Y(pick[0]))[1] + 'px">' + W.icon("pin", 40) + "</span>" : "");
+      if (!W.calm()) living(cl);
       if (held) { var h = [].find.call(pins.children, function (n) { return (n.dataset.id || n.dataset.c) === held; }); if (h) h.focus({ preventScroll: true }); }
       $(".names").innerHTML = NAMES.map(function (n) {
         var p = P(X(n[1]), Y(n[2])), w = n[0].length * 4.6 + 8, q = [p[0] - w, p[1] - 11, p[0] + w, p[1] + 11];
@@ -147,9 +169,9 @@ window.SO = window.SO || {};
         taken.push(q); return '<span class="' + n[3] + '" style="left:' + p[0].toFixed(0) + "px;top:" + p[1].toFixed(0) + 'px">' + n[0] + "</span>";
       }).join("");
       var way = W.trips().filter(hasPos).map(function (e) { var p = at[e.id] ? at[e.id].p : P(X(e.lng), Y(e.lat)); return p[0].toFixed(1) + " " + p[1].toFixed(1); }).filter(function (p, i, l) { return p !== l[i - 1]; });
-      world.querySelector(".route").setAttribute("d", way.length > 1 ? "M" + way.join("L") : ""); W.mark();
+      drawRoute(way.length > 1 ? "M" + way.join("L") : ""); W.mark();
     }
-    function size() { var r = box.getBoundingClientRect(); if (!r.width) return; w0 = r.width; h0 = r.height; if (gl) gl.resize(); if (!fitted) fit(es); clamp(); draw(); }
+    function size() { var r = box.getBoundingClientRect(); if (!r.width) return; w0 = r.width; h0 = r.height; if (gl) gl.resize(); if (!fitted) { intro = performance.now(); fit(es); } clamp(); draw(); }
 
     // ---------- Finger, Maus, Tasten ----------
     var before = null; // Ausschnitt vor dem Setzen eines Punktes, danach geht es dorthin zurück
@@ -158,7 +180,7 @@ window.SO = window.SO || {};
     function setPick(x, y) { pick = [unY((y - h0 / 2) / z + cy), unX((x - w0 / 2) / z + cx)]; draw(); if (onPick) onPick(pick[0], pick[1]); }
     function zoomAt(f, p) { cancelAnimationFrame(raf); var x = (p[0] - w0 / 2) / z + cx, y = (p[1] - h0 / 2) / z + cy, o = z; z *= f; clamp(); f = z / o; cx = x - (x - cx) / f; cy = y - (y - cy) / f; clamp(); draw(); }
     function shift(x, y) { cancelAnimationFrame(raf); cx += x / z; cy += y / z; clamp(); draw(); }
-    box.addEventListener("pointerdown", function (ev) { if (ev.target.closest(".zoom,.pickbar,.cpop,.credit")) return; cpop.hidden = true; ptr[ev.pointerId] = at(ev); moved = 0; last = null; drag = !!ev.target.closest(".drop"); });
+    box.addEventListener("pointerdown", function (ev) { if (ev.target.closest(".zoom,.pickbar,.cpop,.credit")) return; cancelAnimationFrame(raf); cpop.hidden = true; ptr[ev.pointerId] = at(ev); moved = 0; last = null; drag = !!ev.target.closest(".drop"); });
     addEventListener("pointermove", function (ev) {
       if (!ptr[ev.pointerId]) return; var p = at(ev), o = ptr[ev.pointerId], ids = Object.keys(ptr); moved += Math.abs(p[0] - o[0]) + Math.abs(p[1] - o[1]); ptr[ev.pointerId] = p; if (moved < 5) return;
       if (drag) return setPick(p[0], p[1]);
@@ -188,7 +210,7 @@ window.SO = window.SO || {};
       cpop.hidden = false; cpop.style.width = w + "px"; cpop.style.left = Math.max(8, Math.min(w0 - w - 8, x - w / 2)) + "px";
       var h = cpop.offsetHeight; cpop.style.top = Math.max(8, Math.min(h0 - h - 8, y > h0 / 2 ? y - 28 - h : y + 28)) + "px";
       var nb = cpop.querySelector("[data-near]"); if (nb) nb.onclick = function (e) { e.stopPropagation(); cpop.hidden = true; fit(l, 2000); };
-      cpop.querySelector("button").focus({ preventScroll: true });
+      cpop.querySelector("button").focus({ preventScroll: true }); W.move(cpop, [{ opacity: 0, transform: "scale(.94)" }, { opacity: 1, transform: "none" }], 150);
     }
     function endPick() { onPick = null; if (before) { cx = before[0]; cy = before[1]; z = before[2]; before = null; clamp(); } else fit(es); $(".pickbar").hidden = true; box.classList.remove("picking"); pick = null; draw(); W.picked(); }
 

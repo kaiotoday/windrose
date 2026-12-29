@@ -11,7 +11,50 @@
   function data() { return store.list(); }
   function get(id) { return store.getById(id); }
   function wide() { return innerWidth >= 900; }
-  var REDUCE = matchMedia("(prefers-reduced-motion: reduce)").matches, TODAY = SO.today();
+  var CALM = matchMedia("(prefers-reduced-motion: reduce)"), TODAY = SO.today();
+
+  // ============================================================================
+  //  Bewegung: nur Zugabe. Der Zustand steht schon, bevor sie beginnt, und nichts wartet auf ihr Ende.
+  //  Alles läuft über move(): wer im Gerät weniger Bewegung wünscht, bekommt keine.
+  // ============================================================================
+  function move(n, frames, ms, wait, more) {
+    if (!n || CALM.matches || !n.animate) return null;
+    var a = n.animate(frames, Object.assign({ duration: ms, delay: wait || 0, easing: "cubic-bezier(.2,.7,.2,1)", fill: "backwards" }, more));
+    // Steht die Uhr der Bewegungen still (Fenster verdeckt), darf trotzdem nichts unsichtbar bleiben.
+    setTimeout(function () { if (a.playState === "running") a.finish(); }, ms + (wait || 0) + 80); return a;
+  }
+  function from(x, y) { return [{ opacity: 0, transform: "translate(" + x + "px," + y + "px)" }, { opacity: 1, transform: "none" }]; }
+  // Ein geschlossenes Blatt ist sofort zu und nicht mehr bedienbar, nur sein Bild gleitet noch weg.
+  function leave(n, frames) {
+    n.hidden = true; var a = move(n, frames, 200, 0, { easing: "ease-in", fill: "both" }); if (!a) return;
+    n.classList.add("leaving"); n.inert = true; n.away = a; setTimeout(function () { if (n.away === a) stay(n); }, 200);
+  }
+  function stay(n) { if (n.away) n.away.cancel(); n.away = null; n.inert = false; n.classList.remove("leaving"); }
+  // Öffnen: die Nadel schwingt einmal ein (beim Laden begonnen, im Kopf fertig), die Zahl zählt auf ihren Wert, die Zeilen kommen nacheinander.
+  function swinging() { var n = $("#load .nd"), a = n && n.getAnimations && n.getAnimations()[0]; return a ? a.currentTime || 0 : -1; }
+  function swing(n, at) { if (!n || at < 0) return; n.style.animationDelay = -at + "ms"; n.classList.add("swing"); }
+  function opening() {
+    if (S.opened) return; S.opened = true; countDown($("#start .cnt b"));
+    [".mth h3,#start .dep", ".arr"].forEach(function (q) { $$("#start " + q).forEach(function (n, i) { move(n, from(0, 8), 220, 80 + Math.min(i, 12) * 28); }); });
+  }
+  function countDown(b) {
+    var n = b && !CALM.matches ? Number(b.textContent) : NaN, t0 = performance.now(), ms = 600; if (!(n > 0)) return;
+    move(b.nextElementSibling, [{ opacity: 0 }, { opacity: 1 }], 200, ms - 100); // «Tage» kommt erst, wenn die Zahl steht: sonst rückt es
+    (function f() { var k = Math.min(1, (performance.now() - t0) / ms), more = Math.round(9 * Math.pow(1 - k, 2)); if (!b.isConnected) return; b.textContent = n + more; if (more) requestAnimationFrame(f); })();
+    setTimeout(function () { b.textContent = n; }, ms);
+  }
+  // Die gewählte Zeile wächst zum Blatt daneben
+  function grow(r, el) {
+    if (!r || CALM.matches || !el.animate) return; var to = el.getBoundingClientRect(), g = document.createElement("div"); g.className = "grow";
+    g.style.cssText = "left:" + to.left + "px;top:" + to.top + "px;width:" + to.width + "px;height:" + to.height + "px"; document.body.appendChild(g);
+    var a = move(g, [{ transform: "translate(" + (r.left - to.left) + "px," + (r.top - to.top) + "px) scale(" + r.width / to.width + "," + r.height / to.height + ")" }, { transform: "none" }], 240); setTimeout(function () { if (a.playState !== "paused") g.remove(); }, 240);
+  }
+  // Nach einem neuen Stand im offenen Eintrag: der Schritt füllt sich und die Linie läuft weiter, bei der Zusage dreht die Nadel einmal, sonst bleibt es still.
+  function stepped(raw, p0, p1) {
+    if (raw === "zugesagt") return move($("#detail .dabei .nd"), [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], 300, 0, { easing: "ease-in-out" });
+    var b = $('#detail .track [data-st="' + raw + '"] .g'); if (!b) return; move(b, [{ transform: "scale(.7)", opacity: 0.3 }, { transform: "none", opacity: 1 }], 200);
+    if (p0 !== p1) move($("#detail .run"), [{ transform: "scaleX(" + p0 + ")" }, { transform: "scaleX(" + p1 + ")" }], 300);
+  }
 
   // ============================================================================
   //  Texte und Zeichen
@@ -113,19 +156,19 @@
   function build() {
     document.body.insertAdjacentHTML("afterbegin",
       '<div id="app" hidden><div class="head"><header class="top"><button class="brand" data-go="start" aria-label="Windrose, zur ersten Ansicht">' + LOGO + "<span>Windrose</span></button>" +
-      '<nav class="views" aria-label="Ansicht">' + V.map(function (v) { return '<button data-go="' + v[0] + '">' + v[1] + "</button>"; }).join("") + "</nav>" +
+      '<nav class="views" aria-label="Ansicht">' + V.map(function (v) { return '<button data-go="' + v[0] + '"><i class="here"></i>' + v[1] + "</button>"; }).join("") + "</nav>" +
       '<div class="acct"><button class="btn quiet demo" data-acct aria-expanded="false"></button><button class="btn main" data-new>' + icon("plus", 18) + "Neuer Eintrag</button></div></header>" +
       '<p class="offline" role="status" hidden></p></div>' +
       '<main><section id="start" aria-label="Fristen"></section><section id="map" aria-label="Karte"><div class="host"></div><div class="mapbox"></div></section>' +
       '<section id="list" aria-label="Liste"><div class="host"></div><div class="rows"></div></section><section id="cal" aria-label="Kalender"><div class="calhead"></div><div class="host"></div><div class="calbody"></div></section></main>' +
-      '<nav class="tabs" aria-label="Ansicht">' + V.map(function (v) { return '<button data-go="' + v[0] + '">' + icon(v[0], 22) + "<span>" + v[1] + "</span></button>"; }).join("") + '<button data-new class="tabnew">' + icon("plus", 22) + "<span>Neu</span></button></nav></div>" +
+      '<nav class="tabs" aria-label="Ansicht">' + V.map(function (v) { return '<button data-go="' + v[0] + '"><i class="here"></i>' + icon(v[0], 22) + "<span>" + v[1] + "</span></button>"; }).join("") + '<button data-new class="tabnew">' + icon("plus", 22) + "<span>Neu</span></button></nav></div>" +
       '<div class="amenu" hidden></div><div id="gate" hidden></div><div id="scrim" hidden></div><aside id="detail" class="sheet" role="dialog" aria-label="Eintrag" hidden></aside><aside id="form" class="sheet" role="dialog" aria-modal="true" aria-label="Eintrag bearbeiten" hidden></aside><div id="toasts" aria-live="polite"></div>');
     bar.className = "bar";
     bar.innerHTML = '<label class="search">' + icon("search", 18) + '<input type="search" placeholder="Name oder Ort suchen" aria-label="Suche"></label>' +
       '<div class="fwrap"><button class="btn fbtn" aria-expanded="false">' + icon("filter", 18) + 'Filter<b class="fnum" hidden></b></button><div class="pop" hidden></div></div>' +
       '<div class="seg" role="group" aria-label="Sammlung"><button data-pool="aktiv">Aktiv</button><button data-pool="vorschlag">Vorschläge <b></b></button><button data-pool="archiv">Archiv</button></div>' +
       '<label class="sort">Sortiert nach<select aria-label="Sortierung"><option value="deadline">Frist</option><option value="event">Termin</option><option value="country">Land</option><option value="name">Name</option></select></label><span class="count" aria-live="polite"></span>';
-    map = SO.makeMap($(".mapbox"), { S: S, esc: esc, reduce: REDUCE, level: level, near: near, place: place, due: due, kind: kind, glyph: glyph, icon: icon, get: get, trips: trips, mark: mark,
+    map = SO.makeMap($(".mapbox"), { S: S, esc: esc, move: move, calm: function () { return CALM.matches; }, level: level, near: near, place: place, due: due, kind: kind, glyph: glyph, icon: icon, get: get, trips: trips, mark: mark,
       covers: function () { return S.sheet === "detail"; }, picked: function () { open("form"); S.dirty = true; } });
   }
 
@@ -168,15 +211,20 @@
   }
   function render() {
     if ($("#app").hidden) return; TODAY = SO.today(); renderState(); renderBar();
-    var l = list(); $("#start").innerHTML = start(); $(".rows").innerHTML = l.length ? rows(l) : empty();
+    var l = list(), one = (todo()[0] || {}).id; $("#start").innerHTML = start(); if (S.opened && S.one !== one) move($("#start .first,#start .none"), from(0, 8), 200); S.one = one; $(".rows").innerHTML = l.length ? rows(l) : empty();
     calendar(); map.pins(S.view === "start" ? active(function () { return true; }) : l); mark();
   }
   function mark() { $$("[data-id]").forEach(function (n) { n.classList.toggle("sel", n.dataset.id === S.sel); }); }
   function go(v) {
     if (v === "cal" && S.pool !== "aktiv") S.pool = "aktiv"; // der Kalender zeigt immer die aktiven
+    var was = S.shown, old = was && was !== v ? $$("[aria-current=page] .here").find(function (n) { return n.offsetWidth; }) : null, r0 = old && old.getBoundingClientRect(); S.shown = v;
     S.view = v; $("#app").dataset.view = v; $$("[data-go]").forEach(function (b) { if (!b.classList.contains("brand")) b.setAttribute("aria-current", b.dataset.go === v ? "page" : "false"); });
     if (v !== "start") $("#" + (v === "map" && wide() ? "list" : v) + " .host").appendChild(bar);
-    pop(false); render(); map.size();
+    pop(false); render(); map.size(); if (!r0) return;
+    // Das dunkle Feld gleitet zum neuen Namen, der Inhalt kommt weich aus derselben Richtung.
+    var n = $$("[aria-current=page] .here").find(function (x) { return x.offsetWidth; }), r1 = n && n.getBoundingClientRect(), at = V.map(function (x) { return x[0]; });
+    if (n) move(n, [{ transform: "translateX(" + (r0.left - r1.left) + "px) scaleX(" + r0.width / r1.width + ")" }, { transform: "none" }], 200);
+    $$("main>section").forEach(function (s) { if (s.offsetWidth) move(s, from(at.indexOf(v) > at.indexOf(was) ? 12 : -12, 0), 200); });
   }
   function pop(on) { $(".pop", bar).hidden = !on; $(".fbtn", bar).setAttribute("aria-expanded", on); }
 
@@ -195,7 +243,7 @@
   function start() {
     var td = todo(), f = td[0], rest = td.slice(1), show = S.more.go ? rest : rest.slice(0, 9), n = f && days(f.deadline), groups = [];
     var out = '<section class="go"><header><h1>Bewerben</h1><p>' + (td.length ? many(td.length, "Frist offen", "Fristen offen") : "Keine Frist offen") + "</p></header>";
-    if (f) out += '<div class="first ' + level(f) + '"><p class="cnt">' + (n ? "<b>" + n + "</b>" + (n === 1 ? "Tag" : "Tage") : '<b class="now">heute</b>') + '</p><div><p class="k">Nächste Frist: ' + warn(f) + fmt(f.deadline) + "</p><h2>" + esc(f.name) + "</h2><p>" + esc([place(f), dates(f)].filter(Boolean).join(", ")) + '</p><div class="acts"><button class="btn main" data-id="' + esc(f.id) + '">Ansehen</button><button class="btn" data-applied="' + esc(f.id) + '">Ist beworben</button></div></div></div>';
+    if (f) out += '<div class="first ' + level(f) + '"><p class="cnt">' + (n ? "<b>" + n + "</b><span>" + (n === 1 ? "Tag" : "Tage") + "</span>" : '<b class="now">heute</b>') + '</p><div><p class="k">Nächste Frist: ' + warn(f) + fmt(f.deadline) + "</p><h2>" + esc(f.name) + "</h2><p>" + esc([place(f), dates(f)].filter(Boolean).join(", ")) + '</p><div class="acts"><button class="btn main" data-id="' + esc(f.id) + '">Ansehen</button><button class="btn" data-applied="' + esc(f.id) + '">Ist beworben</button></div></div></div>';
     else out += '<div class="none"><h2>Alles beworben.</h2><p>' + (data().length ? "Sobald ein Eintrag eine Frist hat, steht sie hier." : "Noch kein Eintrag da.") + '</p><div class="acts"><button class="btn main" data-new>' + icon("plus", 18) + "Neuer Eintrag</button></div></div>";
     show.forEach(function (e) { var d = pd(e.deadline), k = d.getFullYear() * 12 + d.getMonth(), g = groups[groups.length - 1]; if (!g || g.k !== k) groups.push(g = { k: k, m: d.getMonth(), l: [] }); g.l.push(e); });
     if (show.length) out += '<div class="plan-h" aria-hidden="true"><span>Monat</span><span>Tag</span><span>Markt</span><span>Termin</span><span>Frist</span></div>' + groups.map(function (g) { return '<div class="mth"><h3>' + MS[g.m].replace(".", "") + "</h3><ul>" + g.l.map(dep).join("") + "</ul></div>"; }).join("");
@@ -260,16 +308,20 @@
   // ============================================================================
   //  Blätter, kurze Meldungen, Ändern
   // ============================================================================
-  function open(n) {
-    var el = $("#" + n), modal = n === "form" || !wide(), a = document.activeElement;
+  function open(n, line) {
+    var el = $("#" + n), modal = n === "form" || !wide(), a = document.activeElement, was = S.sheet;
     if (!S.sheet) S.back = { el: a, id: a && a.dataset ? a.dataset.id : null };
-    $$(".sheet").forEach(function (s) { if (s !== el) { s.hidden = true; s.classList.remove("in"); } });
+    $$(".sheet").forEach(function (s) { stay(s); if (s !== el) s.hidden = true; }); stay($("#scrim"));
     S.sheet = n; el.hidden = false; if (n === "detail") el.scrollTop = 0; el.setAttribute("aria-modal", modal); $("#scrim").hidden = !modal; $("#app").inert = modal; $("#app").classList.toggle("beside", n === "detail" && !modal);
-    requestAnimationFrame(function () { el.classList.add("in"); var c = $(".close", el); if (c && S.sheet === n) c.focus({ preventScroll: true }); }); if (S.view !== "cal") map.size();
+    var c = $(".close", el); if (c) c.focus({ preventScroll: true }); if (S.view !== "cal") map.size();
+    if (was) { if (was !== n) move($(".sbody", el), [{ opacity: 0.2 }, { opacity: 1 }], 160); return; }
+    if (wide()) { if (!modal) grow(line, el); move(el, from(24, 0), 200); } else move(el, [{ transform: "translateY(100%)" }, { transform: "none" }], 280);
+    if (modal) move($("#scrim"), [{ opacity: 0 }, { opacity: 1 }], 200);
   }
   // Blatt wegnehmen, ohne nach Ungespeichertem zu fragen
   function hide() {
-    if (!S.sheet) return; var el = $("#" + S.sheet), b = S.back; el.classList.remove("in"); el.hidden = true; S.sheet = null; S.sel = null; S.dirty = false;
+    if (!S.sheet) return; var el = $("#" + S.sheet), b = S.back; S.sheet = null;
+    leave(el, wide() ? from(24, 0).reverse() : [{ transform: el.style.transform || "none" }, { transform: "translateY(100%)" }]); el.style.transform = ""; if (!$("#scrim").hidden) leave($("#scrim"), [{ opacity: 1 }, { opacity: 0 }]); S.sel = null; S.dirty = false;
     $("#scrim").hidden = true; $("#app").inert = false; $("#app").classList.remove("beside"); mark(); map.size(); S.back = null; if (!b) return;
     // Die Ansicht wurde vielleicht neu gezeichnet: dann bekommt derselbe Eintrag den Fokus zurück.
     var t = b.el && b.el.isConnected && b.el !== document.body ? b.el : b.id && $$('main [data-id="' + CSS.escape(b.id) + '"]').find(function (x) { return x.offsetWidth; }); if (t) t.focus({ preventScroll: true });
@@ -278,10 +330,25 @@
     if (S.sheet === "form" && S.dirty) return toast("Noch nicht gespeichert.", { label: "Eingaben verwerfen", run: hide });
     hide();
   }
+  // Handy: das Blatt am Kopf fassen, oder irgendwo, wenn es ganz oben steht, und nach unten ziehen
+  function pull(el) {
+    var y0 = 0, x0 = 0, t0 = 0, dy = 0, on = 0; // 0 nichts, 1 vielleicht, 2 zieht
+    function p(ev) { return ev.touches[0]; }
+    el.addEventListener("touchstart", function (ev) { on = 0; if (wide() || ev.touches.length > 1 || ev.target.closest("input,textarea,select") || el.scrollTop > 0 && !ev.target.closest(".shead")) return; on = 1; y0 = p(ev).clientY; x0 = p(ev).clientX; t0 = performance.now(); dy = 0; }, { passive: true });
+    el.addEventListener("touchmove", function (ev) {
+      if (!on) return; var y = p(ev).clientY - y0, x = p(ev).clientX - x0; if (on === 1) { if (Math.abs(y) < 6 && Math.abs(x) < 6) return; if (y <= Math.abs(x)) { on = 0; return; } on = 2; }
+      if (ev.cancelable) ev.preventDefault(); dy = Math.max(0, y); el.style.transform = "translateY(" + dy + "px)";
+    }, { passive: false });
+    function end(ev) {
+      if (on !== 2) return; on = 0; if (ev.type === "touchend" && (dy > 120 || dy > 30 && dy / (performance.now() - t0) > 0.5)) close();
+      if (S.sheet && el.style.transform) { el.style.transform = ""; move(el, [{ transform: "translateY(" + dy + "px)" }, { transform: "none" }], 200); }
+    }
+    el.addEventListener("touchend", end); el.addEventListener("touchcancel", end);
+  }
   function toast(m, act) {
     var t = document.createElement("div"), s = document.createElement("span"); t.className = "toast"; s.textContent = m; t.appendChild(s);
     if (act) { var b = document.createElement("button"); b.textContent = act.label; b.onclick = function () { t.remove(); act.run(); }; t.appendChild(b); }
-    $("#toasts").replaceChildren(t); setTimeout(function () { t.remove(); }, act ? 7000 : 4000);
+    $("#toasts").replaceChildren(t); move(t, from(0, 8), 160); setTimeout(function () { t.remove(); }, act ? 7000 : 4000);
   }
   SO.toast = toast;
   async function trouble(x) {
@@ -351,7 +418,7 @@
     toast("Wird hochgeladen"); return work(async function () { await store.addFile(id, f); toast("Datei angehängt."); await loadFiles(id); });
   }
 
-  function detail(id, keep) {
+  function detail(id, keep, line) {
     var e = get(id); if (!e) return; S.sel = id;
     var box = $("#detail"), n = days(e.deadline), s = status(e), raw = SO.normStatus(e), t = dates(e), l = safe(e.link), w = safe(e.website), c = SO.costs(e), track = ["offen", "beworben", "wartet"], res = results(), cur = res.indexOf(raw) >= 0 ? 3 : track.indexOf(raw), top = box.scrollTop;
     // Angefangene Eingaben und der Fokus bleiben, wenn die andere Person gerade etwas ändert.
@@ -359,12 +426,14 @@
     if (keep) ["note", "v1", "v2"].forEach(function (k) { var i = $("#" + k); if (i && i.value !== i.defaultValue) typed[k] = i.value; });
     var next = { offen: "Als Nächstes: bewerben", beworben: "Als Nächstes: auf Antwort warten", wartet: "Als Nächstes: Antwort eintragen", warteliste: "Als Nächstes: nachfragen, ob ein Platz frei wird", zugesagt: "Ihr seid dabei", abgesagt: "Dieses Mal nicht" }[raw];
     var nx = s === "offen" || s === "verpasst" || s === "abgesagt" ? null : steps(e).find(function (x) { return x.k !== "deadline" && x.n >= 0; }), q = hasPos(e) ? encodeURIComponent(e.lat + "," + e.lng) : "";
+    // Die Linie zeigt, wie weit es ist: nach der Bewerbung läuft sie bis zum nächsten Schritt.
+    var p1 = cur > 0 ? 1 : 0, was = keep && box.of === id ? box.raw : raw, p0 = keep ? box.p : p1; box.of = id; box.raw = raw; box.p = p1;
     box.innerHTML = '<div class="shead"><span>' + kind(e, 16) + CATS[SO.normCat(e)] + (e.is_suggestion ? ", Vorschlag" : "") + (e.archived ? ", im Archiv" : "") + '</span><button class="btn sq close" data-close aria-label="Schliessen">' + icon("x") + "</button></div>" +
       '<div class="sbody"><h2>' + esc(e.name) + '</h2><p class="where">' + esc([place(e), t].filter(Boolean).join(", ")) + "</p>" +
       '<div class="duebox s-' + s + " " + level(e) + (s === "verpasst" ? " late" : "") + '">' + (nx ? '<span class="k">' + nx.label + "</span><strong>" + fmt(nx.date) + "</strong><em>" + inDays(nx.n) + "</em>" : '<span class="k">Bewerben bis</span><strong>' + esc(due(e)) + "</strong>") + (!nx && n !== null ? "<em>" + (s === "verpasst" ? warn() : warn(e)) + (s === "offen" || n >= 0 ? inDays(n) : "Frist vorbei, " + ST[s].toLowerCase()) + "</em>" : "") + (!nx && n !== null && e.deadline_text ? "<em>" + esc(plain(e.deadline_text)) + "</em>" : "") + "</div>" +
       (l || w ? '<div class="two links">' + (l ? '<a class="btn main" href="' + esc(l) + '" target="_blank" rel="noopener">' + (store.fields ? "Anmeldeformular" : "Zur Anmeldung") + "</a>" : "") + (w ? '<a class="btn" href="' + esc(w) + '" target="_blank" rel="noopener">Webseite</a>' : "") + "</div>" : "") +
       (e.is_suggestion && !e.archived ? '<div class="two"><button class="btn main" data-a="adopt">Übernehmen</button><button class="btn" data-a="archive">Verwerfen</button></div>' : "") +
-      '<section><h3>Bewerbung</h3><p class="hint">' + next + '</p><div class="track">' + track.map(function (x, i) { return '<button data-st="' + x + '" aria-pressed="' + (raw === x) + '" class="s-' + x + (cur > i ? " past" : "") + '">' + glyph(x) + "<span>" + ST[x] + "</span></button>"; }).join("") + '</div><div class="res"><span class="k">Ergebnis</span><div class="n' + res.length + '">' + res.map(function (x) { return '<button class="btn" data-st="' + x + '" aria-pressed="' + (raw === x) + '">' + glyph(x) + ST[x] + "</button>"; }).join("") + "</div></div></section>" +
+      '<section><h3>Bewerbung</h3><p class="hint' + (raw === "zugesagt" ? ' dabei">' + LOGO : '">') + next + '</p><div class="track"><i class="run" style="transform:scaleX(' + p1 + ')"></i>' + track.map(function (x, i) { return '<button data-st="' + x + '" aria-pressed="' + (raw === x) + '" class="s-' + x + (cur > i ? " past" : "") + '">' + glyph(x) + "<span>" + ST[x] + "</span></button>"; }).join("") + '</div><div class="res"><span class="k">Ergebnis</span><div class="n' + res.length + '">' + res.map(function (x) { return '<button class="btn" data-st="' + x + '" aria-pressed="' + (raw === x) + '">' + glyph(x) + ST[x] + "</button>"; }).join("") + "</div></div></section>" +
       '<section><h3>Was ansteht</h3>' + way(e) + '<div class="acts">' + (steps(e).length || pd(e.visit_start) ? '<button class="btn" data-a="ics">In meinen Kalender</button>' : "") + '<button class="btn quiet" data-a="edit">Daten ändern</button></div></section>' + person(e) +
       '<section class="visit"><h3>Besuch planen</h3><p class="hint">' + (e.visit_start ? "Im Kalender markiert." : "Wann seid ihr vor Ort?") + '</p><div class="two"><label>Von<input type="date" id="v1" value="' + esc(e.visit_start || e.event_start) + '"></label><label>Bis<input type="date" id="v2" value="' + esc(e.visit_end || e.visit_start || e.event_end || e.event_start) + '"></label></div><div class="acts"><button class="btn" data-a="visit">Besuch speichern</button>' + (e.visit_start ? '<button class="btn quiet" data-a="novisit">Plan entfernen</button>' : "") + "</div></section>" +
       "<section><h3>Kosten</h3>" + (c.length ? '<table class="costs">' + c.map(function (x) { return "<tr><td>" + esc(x[0]) + "</td><td>" + esc(money(x[1], e.currency)) + "</td></tr>"; }).join("") + "<tr><th>Zusammen</th><th>" + esc(money(sum(c), e.currency)) + "</th></tr></table>" : "") + (e.cost ? '<p class="hint">' + (c.length ? "Früher notiert: " : "") + esc(e.cost) + "</p>" : c.length ? "" : '<p class="hint">Noch nichts eingetragen.</p>') + '<div class="acts"><button class="btn" data-a="cost">' + (c.length || !store.fields && e.cost ? "Kosten ändern" : store.fields ? "Kosten aufteilen" : "Kosten eintragen") + "</button></div></section>" +
@@ -373,8 +442,8 @@
       (q ? '<div class="acts"><a class="btn" href="https://maps.google.com/?q=' + q + '" target="_blank" rel="noopener">Google Maps</a><a class="btn" href="https://maps.apple.com/?ll=' + q + "&amp;q=" + encodeURIComponent(e.name || "Ort") + '" target="_blank" rel="noopener">Apple Maps</a></div>' : "") + "</section>" +
       '<section><h3>Anhänge</h3><p class="hint">PDF und Bilder bis 10 MB.' + (store.isDemo() ? " In der Demo bleiben sie nur bis zum Neuladen." : "") + '</p><div id="files">' + (files.id === id ? fileList() : '<p class="hint">Wird geladen</p>') + '</div><div class="acts"><label class="btn file">Datei wählen<input type="file" id="file" accept="application/pdf,image/png,image/jpeg,image/gif,image/webp"></label></div></section>' +
       '<div class="foot"><button class="btn" data-a="edit">Bearbeiten</button>' + (e.is_suggestion && !e.archived ? "" : '<button class="btn" data-a="archive">' + (e.archived ? "Wiederherstellen" : "Archivieren") + "</button>") + (e.is_suggestion ? "" : '<button class="btn" data-a="again">Fürs nächste Jahr übernehmen</button>') + '<button class="btn quiet del" data-a="del">Löschen</button></div></div>';
-    if (keep) { Object.keys(typed).forEach(function (k) { $("#" + k).value = typed[k]; }); blanks(box); box.scrollTop = top; var f = hold && $(hold, box); if (f) f.focus({ preventScroll: true }); mark(); }
-    else { blanks(box); open("detail"); mark(); map.show(e); loadFiles(id); }
+    if (keep) { Object.keys(typed).forEach(function (k) { $("#" + k).value = typed[k]; }); blanks(box); box.scrollTop = top; var f = hold && $(hold, box); if (f) f.focus({ preventScroll: true }); mark(); if (was !== raw) stepped(raw, p0, p1); }
+    else { blanks(box); open("detail", line); mark(); map.show(e); loadFiles(id); }
   }
   function hasPos(e) { return SO.hasPos(e); }
   function blanks(box) { $$("input[type=date]", box).forEach(function (i) { i.classList.toggle("nil", !i.value); }); }
@@ -467,21 +536,21 @@
   }
   var mailTo = "", badLink = /error_description=|error_code=/.test(location.hash);
   function gate(k, note) {
-    var g = $("#gate"), code = (window.STANDORT_CONFIG || {}).emailCode === true; acct(false); $("#load") && $("#load").remove();
+    var g = $("#gate"), code = (window.STANDORT_CONFIG || {}).emailCode === true, at = swinging(); acct(false); if ($("#load")) $("#load").remove(); if (at >= 0) S.swing = at;
     if (!k) { g.hidden = true; g.innerHTML = ""; $("#app").hidden = false; return; }
     if (S.sheet) hide(); $("#app").hidden = true; g.hidden = false; g.className = "gate";
     var T = { mail: ["Anmelden", "Du bekommst einen Anmelde-Link per E-Mail. Öffne ihn auf diesem Gerät. Nur freigeschaltete Adressen haben Zugriff."], sent: ["Schau in dein Postfach", "Der Anmelde-Link ist unterwegs an " + mailTo + ". Öffne die Mail auf diesem Gerät, dann bist du angemeldet."],
       off: ["Keine Verbindung", "Der Server antwortet nicht. Bitte die Internetverbindung prüfen und noch einmal versuchen."], config: ["Konfiguration fehlerhaft", "Die Datei config.js fehlt oder ist unvollständig."] }[k];
     g.innerHTML = '<div class="big">' + LOGO + "<b>Windrose</b><p>Märkte, Festivals und Messen: Fristen, Orte, Zusagen.</p></div><form novalidate data-k=\"" + k + '"><h1>' + T[0] + "</h1><p>" + esc(T[1]) + "</p>" +
       (k === "mail" ? '<label>E-Mail<input id="g-mail" type="email" inputmode="email" autocomplete="email" value="' + esc(mailTo) + '"></label>' : k === "sent" && code ? '<label>Oder Code aus der Mail<input id="g-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>' : "") + '<p class="err" role="alert"' + (note ? "" : " hidden") + ">" + esc(note) + "</p>" +
-      (k === "mail" ? '<button class="btn main">Anmelde-Link senden</button>' : k === "sent" ? (code ? '<button class="btn main">Anmelden</button>' : "") + '<button type="button" class="btn" data-gate="mail">Andere E-Mail</button>' : '<button type="button" class="btn main" data-reload>Erneut versuchen</button>') + "</form>"; ($("input", g) || $("button", g)).focus();
+      (k === "mail" ? '<button class="btn main">Anmelde-Link senden</button>' : k === "sent" ? (code ? '<button class="btn main">Anmelden</button>' : "") + '<button type="button" class="btn" data-gate="mail">Andere E-Mail</button>' : '<button type="button" class="btn main" data-reload>Erneut versuchen</button>') + "</form>"; ($("input", g) || $("button", g)).focus(); swing($(".nd", g), at);
   }
   async function signIn(f) {
     var er = $(".err", f), b = $(".btn.main", f), k = f.dataset.k, v = k === "mail" ? $("#g-mail").value.trim().toLowerCase() : k === "sent" && $("#g-code") ? $("#g-code").value.trim() : ""; if (!b || k !== "mail" && k !== "sent") return;
     function say(t) { er.hidden = !t; er.textContent = t; } if (k === "mail" && !/^\S+@\S+\.\S+$/.test(v)) return say("Bitte eine gültige E-Mail-Adresse eingeben."); if (k === "sent" && !v) return say("Bitte den Code eingeben.");
     say(""); b.disabled = true; try { if (k === "mail") { await store.sendOtp(v); mailTo = v; gate("sent"); } else await store.verifyOtp(mailTo, v); } catch (x) { say(x.message || "Das ging nicht."); } finally { b.disabled = false; }
   }
-  function showApp() { if ($("#load")) $("#load").remove(); if (store.isDemo() || store.online) cleanAddress(); if ($("#app").hidden || !$("#gate").hidden) { gate(""); go(S.view); } }
+  function showApp() { if (store.isDemo() || store.online) cleanAddress(); if ($("#app").hidden || !$("#gate").hidden) { S.swing = -1; gate(""); go(S.view); swing($(".brand .nd"), S.swing); opening(); } }
   // Nach dem Anmelde-Link steht der Schlüssel in der Adresse: weg damit, aber erst, wenn die Anmeldung ihn gelesen hat.
   function cleanAddress() { if (/access_token=|refresh_token=|error_description=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search); }
   function onAuth() {
@@ -521,6 +590,7 @@
     else if (a === "rmfile") { var x = (files.list || []).find(function (y) { return y.id === b.dataset.f; }); if (!x || !sure()) return; await work(async function () { await store.removeFile(id, x); toast("Datei gelöscht."); await loadFiles(id); }); }
   }
   function wire() {
+    $$(".sheet").forEach(pull); document.addEventListener("touchstart", function () { /* damit iOS :active zeigt */ }, { passive: true });
     document.addEventListener("click", function (ev) {
       var t = ev.target; if (!t.closest(".fwrap")) pop(false); if (!t.closest(".amenu,[data-acct]")) acct(false);
       var b = t.closest("button,[data-id],a"); if (!b) { if (t.id === "scrim") close(); return; } var d = b.dataset;
@@ -532,9 +602,9 @@
       if (d.go) { if (S.sheet) hide(); if (map.state().picking) map.endPick(); else go(d.go); } else if ("new" in d) { form(); open("form"); requestAnimationFrame(function () { if (wide()) fv("name").focus(); }); } else if ("close" in d) close();
       else if (b.classList.contains("fbtn")) pop($(".pop", bar).hidden); else if ("reset" in d) { S.lands.clear(); S.cats = new Set(Object.keys(CATS)); S.sts = new Set(Object.keys(ST)); render(); }
       else if (d.pool) { S.pool = d.pool; if (S.sheet === "detail") hide(); if (d.pool !== "aktiv" && S.view === "cal") go("list"); else render(); }
-      else if (d.m) { var x = +d.m; S.month = x ? new Date(S.month.getFullYear(), S.month.getMonth() + x, 1) : new Date(TODAY.getFullYear(), TODAY.getMonth(), 1); calendar(); mark(); $('[data-m="' + d.m + '"]').focus(); } else if ("plan" in d) { S.planned = !S.planned; calendar(); mark(); $("[data-plan]").focus(); }
+      else if (d.m) { var x = +d.m, mo = S.month; S.month = x ? new Date(S.month.getFullYear(), S.month.getMonth() + x, 1) : new Date(TODAY.getFullYear(), TODAY.getMonth(), 1); calendar(); mark(); $('[data-m="' + d.m + '"]').focus(); if (+mo !== +S.month) [".calhead h1", ".calbody"].forEach(function (q) { move($(q), from(S.month > mo ? 32 : -32, 0), 220); }); } else if ("plan" in d) { S.planned = !S.planned; calendar(); mark(); $("[data-plan]").focus(); }
       else if (d.st) { if (S.sel && SO.normStatus(get(S.sel)) !== d.st) change(S.sel, { status: d.st }, "Status: " + ST[d.st]); } else if (d.hit) { var h = $(".hits").hits[d.hit]; setPos(h.lat, h.lon, town(h.address), (h.address || {}).country || ""); fv("where").value = ""; }
-      else if (d.a) action(d.a, b); else if (d.id) { map.closeGroup(); detail(d.id); }
+      else if (d.a) action(d.a, b); else if (d.id) { var ln = b.classList.contains("pin") || b.closest(".cpop") ? null : (b.closest(".first") || b).getBoundingClientRect(); map.closeGroup(); detail(d.id, false, ln); }
     });
     document.addEventListener("change", function (ev) { if (ev.target.id === "file") { var f = ev.target.files[0]; ev.target.value = ""; upload(f); } else if (ev.target.closest(".cform")) csum(); });
     document.addEventListener("submit", function (ev) { ev.preventDefault(); if (ev.target.closest("#gate")) signIn(ev.target); else save(); });
@@ -571,7 +641,7 @@
     connecting = false; if (store.isDemo() || store.user && store.at) { showApp(); renderState(); } else if (!store.user && $("#gate").hidden) onAuth();
     if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(function () { /* geht auch ohne */ });
   }
-  // Für die Prüfungen (scripts/test-ui.js)
+  // Für die Prüfungen (scripts/ui-test.js)
   SO.app = { S: S, get: get, data: data, list: list, todo: todo, agenda: agenda, check: check, lacks: lacks, level: level, days: days, iso: iso, add: add, ics: ics, plain: plain, reach: reach, render: render, go: go, detail: detail, close: hide, gate: gate, clash: clash, upload: upload, coords: coords, map: function () { return map; }, busy: function () { return busy; } };
   boot();
 })(window.SO);

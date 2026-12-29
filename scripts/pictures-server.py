@@ -5,6 +5,8 @@ Aufruf: pictures-server.py <port> <Entwurfsordner> <Protokolldatei>
   /app/?theme=dark         hell oder dunkel erzwingen
   /app/?test=ui            Klickprüfung, das Ergebnis steht im Protokoll (scripts/ui-test.js)
   /app/?db=new|old|out|off dieselbe App gegen eine Attrappe der Datenbank: mit neuen Feldern, ohne, abgemeldet, ohne Netz
+  /app/?move=1             mit Bewegung; sonst meldet der Browser "weniger Bewegung" und alles steht still
+  /app/?move=1&at=120      nach dem letzten Schritt jede Bewegung bei 120 ms anhalten (Bild aus der Mitte)
   /drafts/a.html           ein Entwurf
   /phones?u=..&u=..        bis zu drei Seiten nebeneinander, je 390 x 844
 config.js wird immer ersetzt: nie eine Anmeldung, nie echte Einträge."""
@@ -15,7 +17,8 @@ from pathlib import Path
 port, drafts, log = int(sys.argv[1]), Path(sys.argv[2]).resolve(), Path(sys.argv[3])
 root = Path(__file__).resolve().parent.parent
 # Ein unsichtbares WebKit-Fenster zeichnet keine Animationsbilder: für Bilder laufen sie über einen Zeitgeber.
-REPORT = """<style>*,*::before,*::after{transition:none!important;animation:none!important}</style><script>
+STILL = "<style>*,*::before,*::after{transition:none!important;animation:none!important}</style>"
+REPORT = """<script>
 window.requestAnimationFrame=function(f){return setTimeout(function(){f(performance.now())},16)};window.cancelAnimationFrame=clearTimeout;
 (function(){function s(k,m){try{navigator.sendBeacon("/log",k+" "+location.pathname+location.search+" "+m)}catch(e){}}
 addEventListener("error",function(e){if(e.message)s("ERROR",e.message+" "+(e.filename||"")+":"+e.lineno)});
@@ -25,7 +28,8 @@ var c=console.error;console.error=function(){s("ERROR",[].join.call(arguments," 
 HOLD = '<img src="/slow?ms=%d&run=%s" alt="" style="position:absolute;width:1px;height:1px;opacity:0">'
 # Vor allen anderen Skripten: leerer Speicher, gewähltes Farbschema, keine Ortssuche nach aussen, Attrappe der Datenbank
 BEFORE = """<script>(function(){var q=new URLSearchParams(location.search),t=q.get("theme"),db=q.get("db");localStorage.clear();
-if(t){var mm=window.matchMedia.bind(window);window.matchMedia=function(s){return/prefers-color-scheme/.test(s)?{matches:t==="dark",addEventListener:function(){}}:mm(s)}}
+var mm=window.matchMedia.bind(window),mv=q.get("move")==="1",an=Element.prototype.animate;window.matchMedia=function(s){return t&&/prefers-color-scheme/.test(s)?{matches:t==="dark",addEventListener:function(){}}:/prefers-reduced-motion/.test(s)?{matches:!mv,addEventListener:function(){}}:mm(s)};
+window.wrMoves=[];Element.prototype.animate=function(k,o){wrMoves.push({n:this.className&&this.className.baseVal!==undefined?this.className.baseVal:this.className||this.id,ms:o.duration,wait:o.delay||0,loop:o.iterations||1,keys:Object.keys(Object.assign({},k[0],k[1]))});return an.call(this,k,o)};
 var f=window.fetch.bind(window),P=[{display_name:"Paris, Frankreich",lat:"48.8566",lon:"2.3522",address:{city:"Paris",country:"Frankreich"}},{display_name:"Paris, Texas",lat:"33.66",lon:"-95.55",address:{city:"Paris",country:"USA"}}];window.wrAsked=[];
 window.fetch=function(u,o){if(typeof u!=="string")return f(u,o);if(u.indexOf("nominatim")>=0){wrAsked.push(u);return Promise.resolve({ok:true,json:function(){return Promise.resolve(u.indexOf("/reverse")>=0?{address:{town:"Zürich",country:"Schweiz"}}:/q=Nirgendwo/.test(u)?[]:P)}})}
 if(u.indexOf("nirgends.example.org")>=0)return window.wrServer.down?Promise.reject(new TypeError("Failed to fetch")):Promise.resolve({status:200});return f(u,o)};
@@ -38,9 +42,10 @@ s.client.auth.signInWithOtp=function(o){s.mail=o;return Promise.resolve({})};win
 DRIVER = """<script>
 (function(){var steps=(new URLSearchParams(location.search).get("do")||"").split(",").filter(Boolean);
 function c(q){var n=[].find.call(document.querySelectorAll(q),function(x){return x.offsetWidth});if(n)n.click();else window.__report("ERROR","missing "+q)}
-var act={filter:function(){c(".fbtn")},"new":function(){c("[data-new]")},group:function(){c(".pin.many")},near:function(){c("[data-near]")},zoom:function(){c('[data-z="1.7"]')},next:function(){c('[data-m="1"]')},menu:function(){c("[data-acct]")},all:function(){c("#start [data-more]")},contact:function(){document.querySelector("#detail .who").scrollIntoView()},down:function(){document.querySelector("#form details").open=true;document.querySelector("#form .pform")&&document.querySelector("#form .pform").scrollIntoView()}};
+var act={filter:function(){c(".fbtn")},"new":function(){c("[data-new]")},row:function(){c("#list .row:nth-of-type(6)")},applied:function(){c('#detail [data-st="beworben"]')},yes:function(){c('#detail [data-st="zugesagt"]')},group:function(){c(".pin.many")},near:function(){c("[data-near]")},zoom:function(){c('[data-z="1.7"]')},next:function(){c('[data-m="1"]')},menu:function(){c("[data-acct]")},all:function(){c("#start [data-more]")},contact:function(){document.querySelector("#detail .who").scrollIntoView()},down:function(){document.querySelector("#form details").open=true;document.querySelector("#form .pform")&&document.querySelector("#form .pform").scrollIntoView()}};
 ["start","map","list","cal"].forEach(function(v){act[v]=function(){c('[data-go="'+v+'"]:not(.brand)')}});
-var i=0;function next(){if(i<steps.length){var s=steps[i++];if(/^demo-/.test(s))SO.app.detail(s);else act[s]();setTimeout(next,350)}}setTimeout(next,500);
+var i=0;function next(){if(i<steps.length){var s=steps[i++];if(/^demo-/.test(s))SO.app.detail(s);else act[s]();if(i===steps.length&&at)setTimeout(freeze,/applied|yes/.test(s)?60:0);setTimeout(next,350)}}
+var at=+new URLSearchParams(location.search).get("at");function freeze(){document.getAnimations().forEach(function(a){a.pause();a.currentTime=at})}setTimeout(next,500);
 if(steps.indexOf("zoom")>=0)[3,6,9,14].forEach(function(t){setTimeout(function(){window.__report("MAP",t+"s "+JSON.stringify(SO.app.map().state()))},t*1000)})})();
 </script>"""
 
@@ -95,6 +100,6 @@ class H(BaseHTTPRequestHandler):
             t = t.replace("<head>", "<head>" + BEFORE, 1).replace("</body>", (('<script src="scripts/%s-test.js"></script>' % test) if test in ("ui", "db") else DRIVER) + HOLD % (int(q.get("hold", ["2500"])[0]), run) + "</body>")
         else:
             t = t.replace("</body>", HOLD % (int(q.get("hold", ["900"])[0]), run) + "</body>")
-        self.out(t.replace("<head>", "<head>" + REPORT, 1))
+        self.out(t.replace("<head>", "<head>" + ("" if q.get("move") == ["1"] else STILL) + REPORT, 1))
 
 ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
