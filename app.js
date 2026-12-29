@@ -25,9 +25,9 @@
   }
   function from(x, y) { return [{ opacity: 0, transform: "translate(" + x + "px," + y + "px)" }, { opacity: 1, transform: "none" }]; }
   // Ein geschlossenes Blatt ist sofort zu und nicht mehr bedienbar, nur sein Bild gleitet noch weg.
-  function leave(n, frames) {
-    n.hidden = true; var a = move(n, frames, 200, 0, { easing: "ease-in", fill: "both" }); if (!a) return;
-    n.classList.add("leaving"); n.inert = true; n.away = a; setTimeout(function () { if (n.away === a) stay(n); }, 200);
+  function leave(n, frames, ms) {
+    ms = ms || 200; n.hidden = true; var a = move(n, frames, ms, 0, { easing: "ease-in", fill: "both" }); if (!a) return;
+    n.classList.add("leaving"); n.inert = true; n.away = a; setTimeout(function () { if (n.away === a) stay(n); }, ms);
   }
   function stay(n) { if (n.away) n.away.cancel(); n.away = null; n.inert = false; n.classList.remove("leaving"); }
   // Öffnen: die Nadel schwingt einmal ein (beim Laden begonnen, im Kopf fertig), die Zahl zählt auf ihren Wert, die Zeilen kommen nacheinander.
@@ -43,12 +43,24 @@
     (function f() { var k = Math.min(1, (performance.now() - t0) / ms), more = Math.round(9 * Math.pow(1 - k, 2)); if (!b.isConnected) return; b.textContent = n + more; if (more) requestAnimationFrame(f); })();
     setTimeout(function () { b.textContent = n; }, ms);
   }
-  // Die gewählte Zeile wächst zum Blatt daneben
-  function grow(r, el) {
-    if (!r || CALM.matches || !el.animate) return; var to = el.getBoundingClientRect(), g = document.createElement("div"); g.className = "grow";
-    g.style.cssText = "left:" + to.left + "px;top:" + to.top + "px;width:" + to.width + "px;height:" + to.height + "px"; document.body.appendChild(g);
-    var a = move(g, [{ transform: "translate(" + (r.left - to.left) + "px," + (r.top - to.top) + "px) scale(" + r.width / to.width + "," + r.height / to.height + ")" }, { transform: "none" }], 240); setTimeout(function () { if (a.playState !== "paused") g.remove(); }, 240);
+  // Zeile und Eintrag sind dasselbe Ding: die Zeile wächst zum Blatt, ihr Name wird zur Überschrift, und beim Schliessen geht es zurück an den Platz.
+  // Es bewegen sich nur zwei Abbilder (Fläche und Name), Zeile und Blatt selbst stehen schon.
+  function rect(n) { return n ? n.getBoundingClientRect() : null; }
+  function nameOf(n) { return n && (n.querySelector("strong,h2") || n); }
+  function onto(a, b, sx, sy) { return "translate(" + (a.left - b.left) + "px," + (a.top - b.top) + "px) scale(" + sx + "," + sy + ")"; }
+  function image(cls, r, frames, ms) {
+    var g = document.createElement("div"), a; g.className = cls; g.style.cssText = "left:" + r.left + "px;top:" + r.top + "px;width:" + r.width + "px;height:" + r.height + "px"; g.setAttribute("aria-hidden", "true"); document.body.appendChild(g);
+    a = move(g, frames, ms); setTimeout(function () { if (!a || a.playState !== "paused") g.remove(); }, ms); return g;
   }
+  function become(line, el, back) { // line: { box, name, size } der Zeile
+    var to = rect(el), h = $("h2", el), hr = rect(h), ms = 280; if (!line || CALM.matches || !el.animate || !hr || line.box.bottom < 0 || line.box.top > innerHeight) return false;
+    var big = { transform: "none", opacity: 1 }, small = { transform: onto(line.box, to, line.box.width / to.width, line.box.height / to.height), opacity: 1 }, gone = { transform: small.transform, opacity: 0 };
+    image("grow", to, back ? [big, gone] : [small, big], ms); if (hr.bottom < 0 || !line.name) return true;
+    var k = line.size / parseFloat(getComputedStyle(h).fontSize), at = { transform: onto(line.name, hr, k, k) }, g = image("grow name", hr, back ? [{ transform: "none" }, at] : [at, { transform: "none" }], ms); g.textContent = h.textContent;
+    if (!back) [].slice.call(h.parentNode.children, 1, 4).forEach(function (n) { move(n, [{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], ms, 0, { easing: "linear" }); }); // Platz für den Namen im Flug
+    move(back ? line.el : h, [{ opacity: 0 }, { opacity: 0, offset: 0.98 }, { opacity: 1 }], ms, 0, { easing: "linear" }); return true; // das echte Wort übernimmt am Ende
+  }
+  function lineOf(b) { var n = b && nameOf(b); return b ? { box: rect(b), name: rect(n), el: n, size: parseFloat(getComputedStyle(n).fontSize) } : null; }
   // Nach einem neuen Stand im offenen Eintrag: der Schritt füllt sich und die Linie läuft weiter, bei der Zusage dreht die Nadel einmal, sonst bleibt es still.
   function stepped(raw, p0, p1) {
     if (raw === "zugesagt") return move($("#detail .dabei .nd"), [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], 300, 0, { easing: "ease-in-out" });
@@ -315,33 +327,46 @@
     S.sheet = n; el.hidden = false; if (n === "detail") el.scrollTop = 0; el.setAttribute("aria-modal", modal); $("#scrim").hidden = !modal; $("#app").inert = modal; $("#app").classList.toggle("beside", n === "detail" && !modal);
     var c = $(".close", el); if (c) c.focus({ preventScroll: true }); if (S.view !== "cal") map.size();
     if (was) { if (was !== n) move($(".sbody", el), [{ opacity: 0.2 }, { opacity: 1 }], 160); return; }
-    if (wide()) { if (!modal) grow(line, el); move(el, from(24, 0), 200); } else move(el, [{ transform: "translateY(100%)" }, { transform: "none" }], 280);
+    if (wide()) { if (!modal) become(line, el); move(el, from(24, 0), 200); } else move(el, [{ transform: "translateY(100%)" }, { transform: "none" }], 280);
     if (modal) move($("#scrim"), [{ opacity: 0 }, { opacity: 1 }], 200);
   }
   // Blatt wegnehmen, ohne nach Ungespeichertem zu fragen
-  function hide() {
-    if (!S.sheet) return; var el = $("#" + S.sheet), b = S.back; S.sheet = null;
-    leave(el, wide() ? from(24, 0).reverse() : [{ transform: el.style.transform || "none" }, { transform: "translateY(100%)" }]); el.style.transform = ""; if (!$("#scrim").hidden) leave($("#scrim"), [{ opacity: 1 }, { opacity: 0 }]); S.sel = null; S.dirty = false;
+  function hide(ms) {
+    if (!S.sheet) return; var el = $("#" + S.sheet), b = S.back, scrim = $("#scrim"), id = S.sheet === "detail" && !scrim.hidden ? null : S.sheet === "detail" && S.sel; S.sheet = null; $("#app").classList.remove("beside");
+    // Neben der Liste geht der Eintrag zurück in seine Zeile, sonst gleitet das Blatt weg.
+    var home = id && $$('main [data-id="' + CSS.escape(id) + '"]').find(function (n) { return n.offsetWidth && !n.classList.contains("pin") && !n.classList.contains("btn"); });
+    if (home) become(lineOf(home), el, true);
+    leave(el, wide() ? from(24, 0).reverse() : [{ transform: el.style.transform || "none" }, { transform: "translateY(100%)" }], ms); el.style.transform = ""; if (!scrim.hidden) leave(scrim, [{ opacity: scrim.style.opacity || 1 }, { opacity: 0 }], ms); scrim.style.opacity = ""; S.sel = null; S.dirty = false;
     $("#scrim").hidden = true; $("#app").inert = false; $("#app").classList.remove("beside"); mark(); map.size(); S.back = null; if (!b) return;
     // Die Ansicht wurde vielleicht neu gezeichnet: dann bekommt derselbe Eintrag den Fokus zurück.
     var t = b.el && b.el.isConnected && b.el !== document.body ? b.el : b.id && $$('main [data-id="' + CSS.escape(b.id) + '"]').find(function (x) { return x.offsetWidth; }); if (t) t.focus({ preventScroll: true });
   }
-  function close() {
-    if (S.sheet === "form" && S.dirty) return toast("Noch nicht gespeichert.", { label: "Eingaben verwerfen", run: hide });
-    hide();
+  function close(ms) {
+    if (S.sheet === "form" && S.dirty) return toast("Noch nicht gespeichert.", { label: "Eingaben verwerfen", run: function () { hide(); } });
+    hide(ms);
   }
-  // Handy: das Blatt am Kopf fassen, oder irgendwo, wenn es ganz oben steht, und nach unten ziehen
+  // Handy: das Blatt am Kopf fassen, oder irgendwo, wenn es ganz oben steht. Es folgt dem Finger, hat Schwung und lässt sich
+  // auch mitten in der Bewegung wieder fassen. Beim Loslassen zählt, wohin es mit dem Schwung käme.
   function pull(el) {
-    var y0 = 0, x0 = 0, t0 = 0, dy = 0, on = 0; // 0 nichts, 1 vielleicht, 2 zieht
+    var y0 = 0, x0 = 0, base = 0, dy = 0, on = 0, marks = [], scrim = $("#scrim"); // on: 0 nichts, 1 vielleicht, 2 zieht
     function p(ev) { return ev.touches[0]; }
-    el.addEventListener("touchstart", function (ev) { on = 0; if (wide() || ev.touches.length > 1 || ev.target.closest("input,textarea,select") || el.scrollTop > 0 && !ev.target.closest(".shead")) return; on = 1; y0 = p(ev).clientY; x0 = p(ev).clientX; t0 = performance.now(); dy = 0; }, { passive: true });
+    function put(y) { dy = Math.max(0, y); el.style.transform = "translateY(" + dy + "px)"; scrim.style.opacity = Math.max(0, 1 - dy / el.offsetHeight).toFixed(3); }
+    el.addEventListener("touchstart", function (ev) {
+      on = 0; if (wide() || ev.touches.length > 1) return; y0 = p(ev).clientY; x0 = p(ev).clientX; marks = []; base = 0;
+      var m = /^matrix\((.+)\)$/.exec(getComputedStyle(el).transform), y = m ? +m[1].split(",")[5] : 0;
+      if (y > 1) { el.getAnimations().concat(scrim.getAnimations()).forEach(function (a) { a.cancel(); }); base = y; put(y); on = 2; return; } // im Flug gefasst
+      if (ev.target.closest("input,textarea,select") || el.scrollTop > 0 && !ev.target.closest(".shead")) return; on = 1; dy = 0;
+    }, { passive: true });
     el.addEventListener("touchmove", function (ev) {
       if (!on) return; var y = p(ev).clientY - y0, x = p(ev).clientX - x0; if (on === 1) { if (Math.abs(y) < 6 && Math.abs(x) < 6) return; if (y <= Math.abs(x)) { on = 0; return; } on = 2; }
-      if (ev.cancelable) ev.preventDefault(); dy = Math.max(0, y); el.style.transform = "translateY(" + dy + "px)";
+      if (ev.cancelable) ev.preventDefault(); put(base + y); var t = performance.now(); marks.push([t, dy]); while (marks.length > 2 && t - marks[0][0] > 90) marks.shift();
     }, { passive: false });
     function end(ev) {
-      if (on !== 2) return; on = 0; if (ev.type === "touchend" && (dy > 120 || dy > 30 && dy / (performance.now() - t0) > 0.5)) close();
-      if (S.sheet && el.style.transform) { el.style.transform = ""; move(el, [{ transform: "translateY(" + dy + "px)" }, { transform: "none" }], 200); }
+      if (on !== 2) return; on = 0; var a = marks[0], z = marks[marks.length - 1], t = a ? z[0] - a[0] : 0, v = t >= 10 && performance.now() - z[0] < 60 ? (z[1] - a[1]) / t : 0; // Pixel je Millisekunde
+      // Nur angetippt oder wieder nach oben geschoben: es geht weiter auf.
+      if (ev.type === "touchend" && a && (v > 0.2 || v > -0.2 && dy > base) && dy + v * 160 > 140) close(Math.round(Math.max(150, Math.min(300, (el.offsetHeight - dy) / Math.max(v, 2)))));
+      if (!S.sheet || !el.style.transform) return; var o = scrim.style.opacity; el.style.transform = ""; scrim.style.opacity = "";
+      move(el, [{ transform: "translateY(" + dy + "px)" }, { transform: "none" }], 300, 0, { easing: "cubic-bezier(.2,1.25,.4,1)" }); move(scrim, [{ opacity: o }, { opacity: 1 }], 200); // weich landen
     }
     el.addEventListener("touchend", end); el.addEventListener("touchcancel", end);
   }
@@ -604,7 +629,7 @@
       else if (d.pool) { S.pool = d.pool; if (S.sheet === "detail") hide(); if (d.pool !== "aktiv" && S.view === "cal") go("list"); else render(); }
       else if (d.m) { var x = +d.m, mo = S.month; S.month = x ? new Date(S.month.getFullYear(), S.month.getMonth() + x, 1) : new Date(TODAY.getFullYear(), TODAY.getMonth(), 1); calendar(); mark(); $('[data-m="' + d.m + '"]').focus(); if (+mo !== +S.month) [".calhead h1", ".calbody"].forEach(function (q) { move($(q), from(S.month > mo ? 32 : -32, 0), 220); }); } else if ("plan" in d) { S.planned = !S.planned; calendar(); mark(); $("[data-plan]").focus(); }
       else if (d.st) { if (S.sel && SO.normStatus(get(S.sel)) !== d.st) change(S.sel, { status: d.st }, "Status: " + ST[d.st]); } else if (d.hit) { var h = $(".hits").hits[d.hit]; setPos(h.lat, h.lon, town(h.address), (h.address || {}).country || ""); fv("where").value = ""; }
-      else if (d.a) action(d.a, b); else if (d.id) { var ln = b.classList.contains("pin") || b.closest(".cpop") ? null : (b.closest(".first") || b).getBoundingClientRect(); map.closeGroup(); detail(d.id, false, ln); }
+      else if (d.a) action(d.a, b); else if (d.id) { var ln = b.classList.contains("pin") || b.closest(".cpop") ? null : lineOf(b.closest(".first") || b); map.closeGroup(); detail(d.id, false, ln); }
     });
     document.addEventListener("change", function (ev) { if (ev.target.id === "file") { var f = ev.target.files[0]; ev.target.value = ""; upload(f); } else if (ev.target.closest(".cform")) csum(); });
     document.addEventListener("submit", function (ev) { ev.preventDefault(); if (ev.target.closest("#gate")) signIn(ev.target); else save(); });

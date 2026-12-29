@@ -143,9 +143,10 @@ legend{padding:0}
 .views button,.tabs button{position:relative;isolation:isolate;transition:color .15s}.here{display:none;position:absolute;inset:0;z-index:-1;background:var(--ink);transform-origin:0 0}[aria-current=page]>.here{display:block}main{overflow:hidden}#cal{overflow-x:hidden}
 @keyframes swing{0%{transform:rotate(-130deg)}38%{transform:rotate(22deg)}62%{transform:rotate(-9deg)}82%{transform:rotate(3deg)}100%{transform:none}}
 .nd{transform-origin:16px 16px}#load .nd,.nd.swing{animation:swing .9s ease-in-out}
-.leaving[hidden]{display:block!important;pointer-events:none}.grow{position:fixed;z-index:39;background:var(--go);transform-origin:0 0;pointer-events:none}
+.leaving[hidden]{display:block!important;pointer-events:none}.grow{position:fixed;z-index:39;background:var(--go);transform-origin:0 0;pointer-events:none}.grow.name{z-index:52;background:none;color:var(--ink);font-size:32px;font-weight:700;line-height:1.06;letter-spacing:-.03em;text-wrap:balance}
+.flow{position:absolute;inset:0;pointer-events:none}
 .track .run{position:absolute;left:16.6%;right:16.6%;top:19px;height:2px;background:var(--ink);transform-origin:0 0}.dabei{display:flex;align-items:center;gap:8px;color:var(--ink);font-weight:600}.dabei svg{width:22px;height:22px}.dabei .sq{fill:var(--ink)}.dabei .nd{fill:var(--sig)}
-@media(max-width:899px){.shead::before{content:"";position:absolute;left:50%;top:5px;width:40px;height:4px;margin-left:-20px;background:var(--line2)}}
+@media(max-width:899px){.sheet{box-shadow:0 48px 0 var(--card)}.shead{touch-action:none}.shead::before{content:"";position:absolute;left:50%;top:5px;width:40px;height:4px;margin-left:-20px;background:var(--line2)}}
 /* Drücken antwortet sofort, auch ohne Bewegung */
 button,a,label,summary{-webkit-tap-highlight-color:transparent}button:active,a:active,summary:active{opacity:.7}.row:active,.sr:active{background-color:var(--soft)}
 @media(prefers-reduced-motion:no-preference){.btn,.track .g,.pcols input{transition:background .12s,color .12s,transform .1s}.btn:active,.track button:active .g{transform:scale(.96)}.pcols input:active{transform:scale(.85)}}

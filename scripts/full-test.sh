@@ -56,11 +56,12 @@ else
   one ui-hell "/app/?test=ui&theme=light" & a=$!; one ui-dunkel "/app/?test=ui&theme=dark" & b=$!; wait $a $b
   one handy-hell "$(phone 'test=ui&theme=light' handy-hell)" & a=$!; one handy-dunkel "$(phone 'test=ui&theme=dark' handy-dunkel)" & b=$!; wait $a $b
   one ui-bewegt "/app/?test=ui&theme=light&move=1" & a=$!; one handy-bewegt "$(phone 'test=ui&theme=dark&move=1' handy-bewegt)" & b=$!; wait $a $b
+  one tablet-bewegt "/phones?w=820&u=/app/?test=ui%26theme=light%26move=1%26hold=30000%26run=tablet-bewegt" & a=$!; one tablet "/phones?w=820&u=/app/?test=ui%26theme=dark%26hold=30000%26run=tablet" & b=$!; wait $a $b
   one db-new "/app/?test=db&db=new&link=1" & a=$!; one db-old "/app/?test=db&db=old" & b=$!; wait $a $b
   one db-out "/app/?test=db&db=out&link=1" & a=$!; one db-off "/app/?test=db&db=off" & b=$!; wait $a $b
   one viele "/app/?test=many&many=600" & a=$!; one handy-viele "$(phone 'test=many&many=600' handy-viele)" & b=$!; wait $a $b
   grep -E "^(TEST|ERROR)" "$T/log"; [ -f "$T/none" ] && cat "$T/none"
-  n=$(grep -c "^TEST" "$T/log"); [ "$n" -ge 12 ] || fail "nur $n von 12 Browserprüfungen haben geantwortet (ist ein Workbench-Fenster offen?)"
+  n=$(grep -c "^TEST" "$T/log"); [ "$n" -ge 14 ] || fail "nur $n von 14 Browserprüfungen haben geantwortet (ist ein Workbench-Fenster offen?)"
   grep -E "^TEST" "$T/log" | grep -vq ", 0 bad" && fail "Klickprüfung"; grep -q "^ERROR" "$T/log" && fail "Fehler in der Konsole"
 fi
 [ $bad = 0 ] && echo "ALLES GUT" || echo "ROT"; exit $bad

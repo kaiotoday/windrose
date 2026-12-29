@@ -37,7 +37,7 @@ window.SO = window.SO || {};
     var cx = 420, cy = 480, z = 1, es = [], w0 = 0, h0 = 0, fitted = false, pick = null, onPick = null, raf = 0, keyBox = null;
     var d = M.land.join("");
     box.innerHTML = '<div class="streets"></div><svg class="world" aria-hidden="true"><g><path class="shore" d="' + d + '"/><path class="land" d="' + d + '"/><path class="edge" fill-rule="evenodd" d="M-9000-9000H9000V9000H-9000zM1 1V' + (M.h - 1) + "H" + (M.w - 1) + 'V1z"/></g><path class="route"/></svg><div class="names" aria-hidden="true"></div>' + KEY +
-      '<div class="pins"></div><p class="credit" hidden>' + CREDIT + '</p><p class="mnote" role="status" hidden>Die Strassen laden gerade nicht. Einträge und Umrisse bleiben.</p>' +
+      '<div class="flow" aria-hidden="true"></div><div class="pins"></div><p class="credit" hidden>' + CREDIT + '</p><p class="mnote" role="status" hidden>Die Strassen laden gerade nicht. Einträge und Umrisse bleiben.</p>' +
       '<div class="zoom"><button class="btn sq" data-z="1.7" aria-label="Näher">' + W.icon("plus") + '</button><button class="btn sq" data-z="0.59" aria-label="Weiter weg">' + W.icon("minus") + '</button><button class="btn" data-fit>Alle</button></div><div class="cpop" role="dialog" aria-label="Einträge an diesem Ort" hidden></div>' +
       '<div class="pickbar" hidden><span>Auf die Karte tippen, den Punkt bei Bedarf ziehen.</span><button class="btn main" data-done>Fertig</button></div>';
     var $ = function (s) { return box.querySelector(s); }, g = $("g"), pins = $(".pins"), cpop = $(".cpop"), world = $(".world");
@@ -121,15 +121,20 @@ window.SO = window.SO || {};
       return (cc = cl);
     }
     // Bewegte Nadeln: draw() baut sie bei jedem Bild neu, darum läuft jede Bewegung nach der Uhr weiter statt von vorn.
-    var route = world.querySelector(".route"), intro = 0, split = {}, last0 = {}, chosen = { id: null, t: 0 };
+    var route = world.querySelector(".route"), intro = 0, split = {}, last0 = {}, looks = {}, join = [], tidy = 0, flow = $(".flow"), chosen = { id: null, t: 0 };
     function replay(n, frames, ms, wait, t0) { var t = performance.now() - t0, a = t < ms + wait && W.move(n, frames, ms, wait); if (a) a.currentTime = t; }
     function living(cl) {
       var now = performance.now(), by = {}, of = {}, first = (es.slice().sort(W.near)[0] || {}).id, home = null, all = intro > 0 && now - intro < 600;
-      cl.forEach(function (c) { c.k = c.es.map(function (e) { return e.id; }).join(" "); by[c.k] = c; c.es.forEach(function (e) { of[e.id] = c; if (e.id === first) home = c; }); var o = last0[c.es[0].id]; if (o && o.es.length > c.es.length) split[c.k] = { x: o.x, y: o.y, t: now }; });
-      last0 = of; if (chosen.id !== S.sel) chosen = { id: S.sel, t: now };
+      cl.forEach(function (c) { c.k = c.es.map(function (e) { return e.id; }).join(" "); by[c.k] = c; c.es.forEach(function (e) { of[e.id] = c; if (e.id === first) home = c; }); var o = last0[c.es[0].id]; if (o && o.es.length > c.es.length) split[c.k] = { x: o.x, y: o.y, t: now };
+        // Beim Herauszoomen fliessen die Nadeln in ihre Gruppe: ihr letztes Bild gleitet hinein.
+        if (c.es.length > 1) c.es.forEach(function (e) { var q = last0[e.id]; if (q && q.used !== now && q.es.length < c.es.length && looks[q.k] && join.length < 40) { join.push({ x: q.x, y: q.y, to: c, look: looks[q.k], t: now }); q.used = now; } }); });
+      join = join.filter(function (m) { return now - m.t < 220; }); flow.innerHTML = join.map(function (m) { var p = P(m.to.x, m.to.y); return '<span class="' + m.look[0] + '" style="left:' + p[0].toFixed(1) + "px;top:" + p[1].toFixed(1) + 'px">' + m.look[1] + "</span>"; }).join("");
+      clearTimeout(tidy); if (join.length) tidy = setTimeout(function () { join = []; flow.innerHTML = ""; }, 230); // auch wenn danach nichts mehr zeichnet
+      join.forEach(function (m, i) { replay(flow.children[i], [{ transform: "translate(" + ((m.x - m.to.x) * z).toFixed(1) + "px," + ((m.y - m.to.y) * z).toFixed(1) + "px)", opacity: 1 }, { transform: "scale(.6)", opacity: 0 }], 220, 0, m.t); });
+      last0 = of; looks = {}; if (chosen.id !== S.sel) chosen = { id: S.sel, t: now };
       var order = all && home ? cl.slice().sort(function (a, b) { return Math.hypot(a.x - home.x, a.y - home.y) - Math.hypot(b.x - home.x, b.y - home.y); }) : [];
       [].forEach.call(pins.children, function (n) {
-        var k = n.dataset.id || n.dataset.c, c = by[k], o = split[k]; if (!c) return;
+        var k = n.dataset.id || n.dataset.c, c = by[k], o = split[k]; if (!c) return; looks[k] = [n.className, n.dataset.c ? String(c.es.length) : n.querySelector("svg").outerHTML];
         if (all && home) replay(n, [{ opacity: 0, transform: "scale(.3)" }, { opacity: 1, transform: "none" }], 200, Math.min(300, order.indexOf(c) * 20), intro); // von der nächsten Frist nach aussen
         else if (o) replay(n, [{ transform: "translate(" + ((o.x - c.x) * z).toFixed(1) + "px," + ((o.y - c.y) * z).toFixed(1) + "px) scale(.7)" }, { transform: "none" }], 220, 0, o.t); // aus der Gruppe heraus
         else if (k === chosen.id) replay(n, [{ transform: "scale(.7)" }, { transform: "none" }], 200, 0, chosen.t); // die gewählte wächst
@@ -180,6 +185,12 @@ window.SO = window.SO || {};
     function at(ev) { var r = box.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }
     function setPick(x, y) { pick = [unY((y - h0 / 2) / z + cy), unX((x - w0 / 2) / z + cx)]; draw(); if (onPick) onPick(pick[0], pick[1]); }
     function zoomAt(f, p) { cancelAnimationFrame(raf); var x = (p[0] - w0 / 2) / z + cx, y = (p[1] - h0 / 2) / z + cy, o = z; z *= f; clamp(); f = z / o; cx = x - (x - cx) / f; cy = y - (y - cy) / f; clamp(); draw(); }
+    // Knöpfe und Tasten zoomen gleitend; mehrmals drücken zählt zusammen.
+    var goal = 0, goalT = 0;
+    function glide(f, p) {
+      var now = performance.now(); if (W.calm()) return zoomAt(f, p); goal = now - goalT < 240 ? goal * f : z * f; goalT = now; var a = Math.log(z), b = Math.log(goal), t0 = now; cancelAnimationFrame(raf);
+      (function g() { var k = Math.min(1, (performance.now() - t0) / 240), q = 1 - Math.pow(1 - k, 3); zoomAt(Math.exp(a + (b - a) * q) / z, p); if (k < 1) raf = requestAnimationFrame(g); })();
+    }
     function shift(x, y) { cancelAnimationFrame(raf); cx += x / z; cy += y / z; clamp(); draw(); }
     box.addEventListener("pointerdown", function (ev) { if (ev.target.closest(".zoom,.pickbar,.cpop,.credit")) return; cancelAnimationFrame(raf); cpop.hidden = true; ptr[ev.pointerId] = at(ev); moved = 0; last = null; drag = !!ev.target.closest(".drop"); });
     addEventListener("pointermove", function (ev) {
@@ -195,12 +206,12 @@ window.SO = window.SO || {};
     box.tabIndex = 0; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Karte. Pfeiltasten schieben, Plus und Minus zoomen.");
     box.addEventListener("keydown", function (ev) {
       if (ev.target !== box && !ev.target.closest(".pins")) return; var k = { ArrowLeft: [-80, 0], ArrowRight: [80, 0], ArrowUp: [0, -80], ArrowDown: [0, 80] }[ev.key];
-      if (k) { ev.preventDefault(); shift(k[0], k[1]); } else if (ev.key === "+" || ev.key === "-") { ev.preventDefault(); zoomAt(ev.key === "+" ? 1.7 : 0.59, [w0 / 2, h0 / 2]); }
+      if (k) { ev.preventDefault(); shift(k[0], k[1]); } else if (ev.key === "+" || ev.key === "-") { ev.preventDefault(); glide(ev.key === "+" ? 1.7 : 0.59, [w0 / 2, h0 / 2]); }
       else if (onPick && ev.target === box && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); setPick(w0 / 2, h0 / 2); }
     });
     box.addEventListener("click", function (ev) {
       var b = ev.target.closest("[data-z],[data-fit],[data-done],[data-c]"); if (!b) return;
-      if (b.dataset.z) { var o = S.sel && W.get(S.sel), op = o && hasPos(o) ? P(X(o.lng), Y(o.lat)) : null; zoomAt(+b.dataset.z, op && op[0] > 0 && op[1] > 0 && op[0] < w0 && op[1] < h0 ? op : [w0 / 2, h0 / 2]); } // der offene Eintrag bleibt im Bild
+      if (b.dataset.z) { var o = S.sel && W.get(S.sel), op = o && hasPos(o) ? P(X(o.lng), Y(o.lat)) : null; glide(+b.dataset.z, op && op[0] > 0 && op[1] > 0 && op[0] < w0 && op[1] < h0 ? op : [w0 / 2, h0 / 2]); } // der offene Eintrag bleibt im Bild
       else if ("fit" in b.dataset) fit(es); else if ("done" in b.dataset) endPick(); else group(b);
     });
     // Liste einer Gruppe, die nächste Frist zuoberst

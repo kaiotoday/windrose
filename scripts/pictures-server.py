@@ -9,7 +9,7 @@ Aufruf: pictures-server.py <port> <Entwurfsordner> <Protokolldatei>
   /app/?move=1&at=120      nach dem letzten Schritt jede Bewegung bei 120 ms anhalten (Bild aus der Mitte)
   /app/?many=600           so viele erfundene Einträge statt der 30 aus der Demo (scripts/many-test.js misst, wie flink es bleibt)
   /drafts/a.html           ein Entwurf
-  /phones?u=..&u=..        bis zu drei Seiten nebeneinander, je 390 x 844
+  /phones?u=..&u=..        bis zu drei Seiten nebeneinander, je 390 x 844; mit w=820 so breit wie ein Tablet
 config.js wird immer ersetzt: nie eine Anmeldung, nie echte Einträge."""
 import html, mimetypes, sys, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,7 +47,7 @@ L.push(Object.assign({},b,{id:"viel-"+i,slug:"viel-"+i,name:b.name+" "+(i+1),lat
 DRIVER = """<script>
 (function(){var steps=(new URLSearchParams(location.search).get("do")||"").split(",").filter(Boolean);
 function c(q){var n=[].find.call(document.querySelectorAll(q),function(x){return x.offsetWidth});if(n)n.click();else window.__report("ERROR","missing "+q)}
-var act={filter:function(){c(".fbtn")},"new":function(){c("[data-new]")},row:function(){c("#list .row:nth-of-type(6)")},applied:function(){c('#detail [data-st="beworben"]')},yes:function(){c('#detail [data-st="zugesagt"]')},group:function(){c(".pin.many")},near:function(){c("[data-near]")},zoom:function(){c('[data-z="1.7"]')},next:function(){c('[data-m="1"]')},menu:function(){c("[data-acct]")},all:function(){c("#start [data-more]")},contact:function(){document.querySelector("#detail .who").scrollIntoView()},down:function(){document.querySelector("#form details").open=true;document.querySelector("#form .pform")&&document.querySelector("#form .pform").scrollIntoView()}};
+var act={filter:function(){c(".fbtn")},"new":function(){c("[data-new]")},row:function(){c("#list .row:nth-of-type(6)")},applied:function(){c('#detail [data-st="beworben"]')},yes:function(){c('#detail [data-st="zugesagt"]')},group:function(){c(".pin.many")},near:function(){c("[data-near]")},zoom:function(){c('[data-z="1.7"]')},out:function(){c('[data-z="0.59"]')},next:function(){c('[data-m="1"]')},menu:function(){c("[data-acct]")},all:function(){c("#start [data-more]")},contact:function(){document.querySelector("#detail .who").scrollIntoView()},down:function(){document.querySelector("#form details").open=true;document.querySelector("#form .pform")&&document.querySelector("#form .pform").scrollIntoView()}};
 ["start","map","list","cal"].forEach(function(v){act[v]=function(){c('[data-go="'+v+'"]:not(.brand)')}});
 var i=0;function next(){if(i<steps.length){var s=steps[i++];if(/^demo-/.test(s))SO.app.detail(s);else act[s]();if(i===steps.length&&at)setTimeout(freeze,/applied|yes/.test(s)?60:0);setTimeout(next,350)}}
 var at=+new URLSearchParams(location.search).get("at");function freeze(){document.getAnimations().forEach(function(a){a.pause();a.currentTime=at})}setTimeout(next,500);
@@ -76,7 +76,7 @@ class H(BaseHTTPRequestHandler):
             return self.out(b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;", "image/gif")
         if u.path == "/phones":
             frames = "".join('<iframe src="%s"></iframe>' % html.escape(x, True) for x in q.get("u", [])[:3])
-            return self.out('<!doctype html><meta charset="utf-8"><style>body{margin:0;height:900px;background:#d9dcde;display:flex;gap:45px;align-items:center;justify-content:center}iframe{width:390px;height:844px;border:0;border-radius:28px;background:#fff}</style>' + frames)
+            return self.out('<!doctype html><meta charset="utf-8"><style>body{margin:0;height:900px;background:#d9dcde;display:flex;gap:45px;align-items:center;justify-content:center}iframe{width:%dpx;height:844px;border:0;border-radius:28px;background:#fff}</style>' % int(q.get("w", ["390"])[0]) + frames)
         if u.path.startswith("/app/"):
             name = u.path[5:] or "index.html"
             if name == "config.js":
