@@ -19,7 +19,7 @@ addEventListener("error",function(e){if(e.message)s("ERROR",e.message+" "+(e.fil
 addEventListener("unhandledrejection",function(e){s("ERROR","promise "+e.reason)});
 var c=console.error;console.error=function(){s("ERROR",[].join.call(arguments," "));c.apply(console,arguments)};window.__report=s})();
 </script>"""
-HOLD = '<img src="/slow?ms=%d" alt="" style="position:absolute;width:1px;height:1px;opacity:0">'
+HOLD = '<img src="/slow?ms=%d&run=%s" alt="" style="position:absolute;width:1px;height:1px;opacity:0">'
 DRIVER = """<script>
 (function(){var steps=(new URLSearchParams(location.search).get("do")||"").split(",").filter(Boolean),phone=innerWidth<880;
 function c(q){var n=document.querySelector(q);if(n)n.click();else window.__report("ERROR","missing "+q)}
@@ -32,6 +32,8 @@ if(g&&!g.__seen){g.__seen=1;g.on("error",function(e){window.__report("MAPERR",e.
 if(++n%5===0)window.__report("MAP",n*200+"ms "+(g?"loaded="+g.loaded()+" tiles="+g.areTilesLoaded()+" zoom="+g.getZoom().toFixed(1):"no layer")+" note="+(document.getElementById("mapNoBackground")||{}).hidden);if(n>=40)clearInterval(t)},200)})();
 </script>"""
 
+DONE = set()  # Prüfungen (?run=name), deren Ergebnis da ist: die Seite muss nicht länger warten
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def out(self, body, kind="text/html; charset=utf-8", code=200):
@@ -40,12 +42,15 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
         text = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8", "replace")
+        DONE.update(urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("run", []))
         with log.open("a") as f: f.write(text + "\n")
         self.out("ok", "text/plain")
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path); q = urllib.parse.parse_qs(u.query)
         if u.path == "/slow":
-            time.sleep(min(int(q.get("ms", ["0"])[0]), 15000) / 1000)
+            end, run = time.time() + min(int(q.get("ms", ["0"])[0]), 30000) / 1000, q.get("run", [""])[0]
+            while time.time() < end and run not in DONE:
+                time.sleep(min(0.2, max(0.01, end - time.time())))
             return self.out(b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;", "image/gif")
         if u.path == "/phones":
             frames = "".join('<iframe src="%s"></iframe>' % html.escape(x, True) for x in q.get("u", [])[:3])
@@ -67,12 +72,12 @@ class H(BaseHTTPRequestHandler):
             return self.out(f.read_text().replace("https://tiles.openfreemap.org", "http://127.0.0.1:9"), kind)
         if f.suffix != ".html":
             return self.out(f.read_bytes(), kind)
-        t = f.read_text()
+        t, run = f.read_text(), urllib.parse.quote(q.get("run", [""])[0])
         if base is root:  # keine echten Namen in Bildern
             t = t.replace("Studio Arno · ", "").replace(" · Studio Arno", "").replace("Studio Arno", "Demo").replace("studioarno", "example")
-            t = t.replace("</body>", DRIVER + HOLD % int(q.get("hold", ["3000"])[0]) + "</body>")
+            t = t.replace("</body>", DRIVER + HOLD % (int(q.get("hold", ["3000"])[0]), run) + "</body>")
         else:
-            t = t.replace("</body>", HOLD % int(q.get("hold", ["900"])[0]) + "</body>")
+            t = t.replace("</body>", HOLD % (int(q.get("hold", ["900"])[0]), run) + "</body>")
         self.out(t.replace("<head>", "<head>" + REPORT, 1))
 
 ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
