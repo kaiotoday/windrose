@@ -171,18 +171,19 @@ werden nach dem Login sofort wieder abgemeldet).
 ## Keepalive (Free-Tier nicht einschlafen lassen)
 
 Supabase pausiert Projekte im kostenlosen Plan nach längerer Inaktivität.
-Die Datei **`.github/workflows/keepalive.yml`** pingt darum einmal täglich
-automatisch die Supabase-REST-Schnittstelle an (Erfolg nur bei HTTP 2xx, mit
-einem zweiten Versuch bei Fehlern).
+Die Datei **`.github/workflows/keepalive.yml`** fragt darum einmal täglich die
+Datenbank nach dem heutigen Datum (Funktion `wach()` aus
+`db/2026-12-29/3-wach.sql`). Kommt nach drei Versuchen kein Datum, wird der Job
+rot und GitHub schickt eine Mail.
 
 Damit das funktioniert, im GitHub-Repo unter
-**Settings → Secrets and variables → Actions** hinterlegen:
+**Settings, Secrets and variables, Actions** hinterlegen:
 
-- **Variable** (Reiter „Variables"): `SUPABASE_URL` = eure Project URL
-- **Secret** (Reiter „Secrets"): `SUPABASE_ANON_KEY` = euer anon-Key
+- **Variable**: `SUPABASE_URL` = eure Project URL
+- **Secret**: `SUPABASE_ANON_KEY` = euer anon-Key
 
-Fehlen beide, überspringt sich der Job ohne Fehler. Der Ablauf lässt sich unter
-**Actions → Supabase Keepalive → Run workflow** auch manuell testen.
+Fehlt eines davon, wird der Job ebenfalls rot. Der Ablauf lässt sich unter
+**Actions, Supabase Keepalive, Run workflow** auch manuell testen.
 
 ---
 
@@ -197,7 +198,7 @@ sw.js                          Start ohne Netz (nur die App, keine Einträge)
 styles.css + fonts/            Design und Schrift
 config.js                      Supabase-Zugang, leer = Demo
 demo/seed-demo.js              erfundene Märkte für die Demo
-seed.js                        kuratierte Standorte, nur Quelle für db/seed.sql
+seed.js                        kuratierte Standorte, nur Quelle für db/seed.sql (ohne Kontakte, die stehen nur in der Datenbank)
 vendor/                        Supabase und MapLibre in fester Fassung
 manifest.json + icon*          Name und Zeichen für den Homescreen
 db/setup.sql                   Schema, Rechte, Speicher, Echtzeit (für neue Projekte)
