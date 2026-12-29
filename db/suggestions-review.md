@@ -53,7 +53,7 @@ Recherche vom 23.07.2026 · **223 Vorschläge** aus 20 Segmenten und 24 Ländern
 - **FESTLAND Designmarkt Hamburg** (markt) · Hamburg · Frist: Bewerbungsformular öffnet ab August 2026 · [Link](https://www.festland.net/index.php/contact-1)
 - **Nordstil Hamburg** (messe) · Hamburg · Frist: Kein hartes Bewerbungsende gefunden – aber Frühbucherrabatt auf die Standmiete nur bis 12. August 2026 (für die Winter-2027-Ausgabe). · [Link](https://nordstil.messefrankfurt.com/hamburg/de/planung-vorbereitung/aussteller/teilnahmeerklaerung-winter.html)
 - **M'era Luna Festival** (festival) · Hildesheim · Frist: Keine Ausstellerinfos öffentlich gefunden · [Link](https://www.meraluna.de/)  ⚠︎ niedrig
-- **Xperience Festival (Yoga Vidya)** (festival) · Horn-Bad Meinberg · Frist: Keine feste Frist – Standanfragen laufend per E-Mail an festival@yoga-vidya.de · [Link](https://www.xperience-festival.de/marketplace)
+- **Xperience Festival (Yoga Vidya)** (festival) · Horn-Bad Meinberg · Frist: Keine feste Frist – Standanfragen laufend per E-Mail an (Adresse in der Datenbank) · [Link](https://www.xperience-festival.de/marketplace)
 - **Kunsthandwerkermarkt Kassel (documenta-Halle)** (markt) · Kassel · Frist: Bewerbungsschluss für 2026 war 31. Januar 2026 (bereits vorbei); für 2027 voraussichtlich wieder Ende Januar 2027 · [Link](https://www.kunsthandwerkermarkt-kassel.de/aussteller.html)
 - **MANUFACT.event – Christmas G'art'en (Wachsfabrik Köln)** (markt) · Köln · Frist: Keine feste Frist genannt; laufende Online-Bewerbung, Zusage nach Prüfung von Qualität/Sortiment/Vielfalt · [Link](https://www.manufact-event.de/aussteller)
 - **Summerjam Festival** (festival) · Köln · Frist: Keine öffentliche Frist; Bewerbung ausschliesslich per E-Mail, telefonische Auskünfte werden nicht erteilt · [Link](https://summerjam.de/de/infos/)  ⚠︎ mittel
@@ -71,7 +71,7 @@ Recherche vom 23.07.2026 · **223 Vorschläge** aus 20 Segmenten und 24 Ländern
 - **Kreativmarkt Kap.8 Münster** (markt) · Münster · Frist: 2026-08-15 · [Link](https://www.stadt-muenster.de/kreativmarkt)
 - **Kunsthandwerkermarkt auf dem Nürnberger Hauptmarkt** (markt) · Nürnberg · Frist: Keine feste Bewerbungsfrist genannt; laufend eingereichte Bewerbungen werden für die Termine 2027 berücksichtigt (für 2026 ist die Anmeldung bereits geschlossen) · [Link](https://www.nuernberg.de/internet/marktamt/kunsthandwerkermarkt.html)
 - **supermART Kunstmesse Nürnberg** (messe) · Nürnberg · Frist: Bewerbungsphase für 2027 laut Veranstalter erst „ab September 2026“ unter /ausstellen/ geöffnet · [Link](https://www.kunstsupermart.de/)  ⚠︎ niedrig
-- **BewusstSEIN Messe** (messe) · Obergurig · Frist: Keine feste Frist – Bewerbung per Formular an info@bewusstsein-messe.de, Aufnahme in Warteliste bis Platzvergabe · [Link](https://www.bewusstsein-messe.de)
+- **BewusstSEIN Messe** (messe) · Obergurig · Frist: Keine feste Frist – Bewerbung per Formular an (Adresse in der Datenbank), Aufnahme in Warteliste bis Platzvergabe · [Link](https://www.bewusstsein-messe.de)
 - **Designmarkt Ponyhof (Kunsthalle Rostock)** (markt) · Rostock · Frist: Keine feste Frist – laufende Online-Anmeldung, Teilnahme wird verbindlich nach Zahlung innerhalb 7 Tagen · [Link](https://marktplatz-ponyhof.de/)
 - **Kunsthandwerkermarkt Universitätsplatz Rostock** (markt) · Rostock · Frist: Keine Online-Bewerbungsfrist gefunden; direkter Kontakt zum Veranstalter empfohlen · [Link](https://cityagentur-schumann.de/aktuelles.php)  ⚠︎ mittel
 - **Rudolstadt-Festival (TFF)** (festival) · Rudolstadt · Frist: 2026-11-30 · [Link](https://www.rudolstadt-festival.de/footer/aktiv/bewerbung-handel-catering-instrumentenbauer.html)
@@ -184,11 +184,11 @@ Recherche vom 23.07.2026 · **223 Vorschläge** aus 20 Segmenten und 24 Ländern
 - **One Day Market Amsterdam** (markt) · Amsterdam · Frist: Laufende Bewerbung über Online-Formular, vor jeweiligem Termin · [Link](https://docs.google.com/forms/d/e/1FAIpQLSceK8-5e449okP5neqNDwQHu95ChkL3dDXEWfFHkRWgpg5m_g/viewform)
 - **SIERAAD Art Fair Amsterdam** (messe) · Amsterdam · Frist: Kein aktueller Stichtag auffindbar – vor einer Bewerbung unbedingt direkt beim Veranstalter erfragen, ob die Messe noch stattfindet. · [Link](https://www.sieraadartfair.com/nl/)  ⚠︎ niedrig
 - **The Maker Market** (markt) · Amsterdam (u.a. Rotterdam, Utrecht, Haarlem) · Frist: Bewerbung pro Edition über Online-Profil (community.themakermarket.nl), jeweils vor dem Termin · [Link](https://www.themakermarket.nl/voor-makers)
-- **RiseUP Conscious Zomerfestival** (festival) · Baarlo · Frist: Keine Angabe – Standanfrage "UP Markt" über info@rise-up.nl · [Link](https://rise-up.nl/nl/)  ⚠︎ mittel
+- **RiseUP Conscious Zomerfestival** (festival) · Baarlo · Frist: Keine Angabe – Standanfrage "UP Markt" über (Adresse in der Datenbank) · [Link](https://rise-up.nl/nl/)  ⚠︎ mittel
 - **Royal Christmas Fair The Hague** (markt) · Den Haag · Frist: Bewerbung per E-Mail, keine feste Frist genannt · [Link](https://www.royalchristmasfair.nl/standhouders)
 - **WinterWelVaart Groningen** (markt) · Groningen · Frist: Kraamhuurder-Anfragen laufen über die Kontaktseite, keine publizierte Frist · [Link](https://winterwelvaart.nl/)  ⚠︎ mittel
 - **Bazaar du Sud / SUD Maastricht** (markt) · Maastricht · Frist: Kein öffentliches Bewerbungsformular gefunden; Kontakt direkt per E-Mail · [Link](https://www.bazaardusud.com/)  ⚠︎ niedrig
-- **Happy Spirit Days** (festival) · Schipluiden · Frist: Keine feste Frist – Anmeldung "Happy Bazaar" über Kontaktformular/info@happyspiritdays.nl · [Link](https://happyspiritdays.nl)
+- **Happy Spirit Days** (festival) · Schipluiden · Frist: Keine feste Frist – Anmeldung "Happy Bazaar" über Kontaktformular/(Adresse in der Datenbank) · [Link](https://happyspiritdays.nl)
 - **Elfia** (festival) · Vorden (Kasteel Vorden) · Frist: Ausschreibung läuft über Social Media/E-Mail; genaue Bewerbungsmodalitäten am neuen Standort zum RechercheZeitpunkt noch nicht online dokumentiert · [Link](https://elfia.com/en/)  ⚠︎ niedrig
 - **Het Grote Fijne Festival** (festival) · Zeewolde · Frist: Keine feste Frist – Anmeldung als "shop" über das Online-Formular · [Link](https://consciousgatherings.nl/het-grote-fijne-festival/meld-je-aan/)
 
@@ -265,7 +265,7 @@ Recherche vom 23.07.2026 · **223 Vorschläge** aus 20 Segmenten und 24 Ländern
 - **Kreativmarkt Von Hand Von Herzen** (markt) · Seon · Frist: Anmeldung über Website, separate Teilnahmebedingungen 'Kreativmarkt' beachten · [Link](https://markt.vonhandvonherzen.ch/)  ⚠︎ niedrig
 - **Marché de Noël de Sion** (markt) · Sion · Frist: Bewerbungsformulare 2026 (Tentes Découvertes / Espace Solidarité / Artisans) online, keine separat publizierte Frist · [Link](https://mdnsion.ch/artisans/)
 - **Sion sous les étoiles** (festival) · Sion · Frist: Ausstellerbewerbung/-bedingungen nicht auffindbar, Kontakt über Festival-Website empfohlen · [Link](https://sionsouslesetoiles.ch/)  ⚠︎ niedrig
-- **Bewusstseinstage (Der Flügelschlag)** (messe) · Solothurn · Frist: Keine feste Frist – laufende Bewerbung per Kontaktformular/E-Mail an info@bewusstseinstage.ch · [Link](https://bewusstseinstage.ch/aussteller)  ⚠︎ mittel
+- **Bewusstseinstage (Der Flügelschlag)** (messe) · Solothurn · Frist: Keine feste Frist – laufende Bewerbung per Kontaktformular/E-Mail an (Adresse in der Datenbank) · [Link](https://bewusstseinstage.ch/aussteller)  ⚠︎ mittel
 - **OpenAir St. Gallen – Design Village** (festival) · St. Gallen · Frist: Bewerbung für 2027 direkt per E-Mail, Frist noch nicht veröffentlicht · [Link](https://www.openairsg.ch/design-village/)
 - **Sternenstadt St.Gallen – Weihnachtsmarkt Gallusplatz** (markt) · St. Gallen · Frist: Keine öffentliche Ausstellerinfo auffindbar – direkte Anfrage bei der Organisation (alea iacta ag) nötig. · [Link](https://www.sternenstadt.ch)  ⚠︎ mittel
 - **KunstWerkTage Steinmaur** (markt) · Steinmaur · Frist: 2026-07-31 · [Link](https://www.formvier.ch/kunstwerktage26)
@@ -323,12 +323,12 @@ Recherche vom 23.07.2026 · **223 Vorschläge** aus 20 Segmenten und 24 Ländern
 - **Kunst.hand.werk auf der Dornbirner Herbstmesse** (messe) · Dornbirn · Frist: Keine feste Frist, laufende Anmeldung – nur 10 Kunsthandwerkspakete verfügbar, zeitnah bewerben · [Link](https://herbstmesse.messedornbirn.at/aussteller/service-infos/anmeldung-service)
 - **Kunsthandwerksmarkt Gmünd (Kärnten)** (markt) · Gmünd in Kärnten · Frist: Anmeldeschluss 2026 war 8.2.2026 (bereits verstrichen) – für 2027 rechtzeitig bewerben (Jury tagt jeweils Ende Februar) · [Link](https://www.kuenstlerstadt-gmuend.at/kunsthandwerk/kunsthandwerksmarkt)
 - **Kunsthandwerksmarkt am Färberplatz** (markt) · Graz · Frist: Bewerbung läuft über Holding Graz Citymanagement, Ausschreibung meist im Sommer vor dem Markt – für 2026 direkt anfragen · [Link](https://www.graztourismus.at/advent/en/events-at-christmas/handicraft-market-on-farberplatz-square_evt_2342)  ⚠︎ mittel
-- **wasserFEST Yoga Festival** (festival) · Grosshart (Kaindorf) · Frist: Keine feste Frist online – Ausstellermappe/Standanfrage über office@wasserfest.info · [Link](https://www.wasserfest.info)
+- **wasserFEST Yoga Festival** (festival) · Grosshart (Kaindorf) · Frist: Keine feste Frist online – Ausstellermappe/Standanfrage über (Adresse in der Datenbank) · [Link](https://www.wasserfest.info)
 - **Haller Adventmarkt** (markt) · Hall in Tirol · Frist: Bewerbungsfrist 2026 war 30.4.2026 (bereits verstrichen) – die Ausschreibung erscheint jährlich neu · [Link](https://www.hall-in-tirol.at/neuigkeiten/einladung-zur-teilnahme-am-haller-adventmarkt-2026-ausschreibung)
 - **Advent im Lendhafen (Hafenknistern)** (markt) · Klagenfurt am Wörthersee · Frist: Keine Frist veröffentlicht, Auswahl der Aussteller:innen nach Konzeptkriterien – Kontaktaufnahme empfohlen · [Link](https://www.hafenknistern.at/bewerbung)  ⚠︎ mittel
 - **Yogafestival Mühlviertel** (festival) · Vorderweißenbach · Frist: Kein Datum genannt – Veranstalter meldet aktuell hohe Nachfrage bei Stand-/Workshopanfragen, Kontakt über Website · [Link](https://www.yogafestival.at)  ⚠︎ niedrig
 - **Art Advent Karlsplatz** (markt) · Wien · Frist: Jury-Bewerbung für 2026 war bis 30.3.2026 möglich (bereits verstrichen) – für 2027 voraussichtlich wieder Anfang des Jahres · [Link](https://divinaart.at/en/verein/application_exhibitors/)
-- **Kunsthandwerksmarkt Am Hof – Ostermarkt** (markt) · Wien · Frist: Keine feste Frist gefunden – Bewerbungsunterlagen direkt bei info@kunsthandwerksmarkt.at anfragen · [Link](https://kunsthandwerksmarkt.at/index.php?id=38)  ⚠︎ mittel
+- **Kunsthandwerksmarkt Am Hof – Ostermarkt** (markt) · Wien · Frist: Keine feste Frist gefunden – Bewerbungsunterlagen direkt bei (Adresse in der Datenbank) anfragen · [Link](https://kunsthandwerksmarkt.at/index.php?id=38)  ⚠︎ mittel
 
 ## Verworfen (36)
 
