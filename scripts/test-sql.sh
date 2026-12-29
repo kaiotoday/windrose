@@ -2,6 +2,7 @@
 # Prüft die SQL-Dateien auf einer Wegwerf-Datenbank (nur lokal, nur erfundene Einträge).
 # Braucht PostgreSQL auf dem Rechner. Aufruf: bash scripts/test-sql.sh
 set -uo pipefail
+export LC_ALL=en_US.UTF-8 # ohne gültige Sprache startet Postgres auf dem Mac nicht
 cd "$(dirname "$0")/.."
 command -v initdb >/dev/null && command -v pg_ctl >/dev/null || { echo "SQL: NICHT GEPRÜFT, PostgreSQL fehlt"; exit 0; }
 D=$(mktemp -d "${TMPDIR:-/tmp}/wr.XXXXXX"); N="$PWD/db/2026-12-29"; bad=0
