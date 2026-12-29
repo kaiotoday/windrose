@@ -1,5 +1,5 @@
 -- ============================================================================
--- Windrose — Supabase Setup (idempotent)
+-- Windrose: Supabase Setup (idempotent)
 -- ----------------------------------------------------------------------------
 -- Im Supabase SQL-Editor ausführen. Kann gefahrlos mehrfach ausgeführt werden.
 -- Danach db/seed.sql laufen lassen und unten die erlaubten E-Mails eintragen.
@@ -40,13 +40,27 @@ create table if not exists public.entries (
   deadline      date,
   deadline_text text,
   status        text not null default 'offen'
-                  check (status in ('offen','beworben','wartet','zugesagt','abgesagt')),
+                  check (status in ('offen','beworben','wartet','warteliste','zugesagt','abgesagt')),
   link          text,
   contact       text,
   note          text,
   cost          text,
   visit_start   date,
   visit_end     date,
+  organiser     text,
+  contact_name  text,
+  contact_role  text,
+  contact_email text,
+  contact_phone text,
+  contact_lang  text,
+  contact_note  text,
+  last_contact  date,
+  website       text,
+  answer_by     date,
+  pay_by        date,
+  setup_at      date,
+  cost_items    jsonb,
+  currency      text,
   archived      boolean not null default false,
   is_suggestion boolean not null default false,
   source        text,
@@ -76,6 +90,20 @@ alter table public.entries add column if not exists note          text;
 alter table public.entries add column if not exists cost          text;
 alter table public.entries add column if not exists visit_start   date;
 alter table public.entries add column if not exists visit_end     date;
+alter table public.entries add column if not exists organiser     text;
+alter table public.entries add column if not exists contact_name  text;
+alter table public.entries add column if not exists contact_role  text;
+alter table public.entries add column if not exists contact_email text;
+alter table public.entries add column if not exists contact_phone text;
+alter table public.entries add column if not exists contact_lang  text;
+alter table public.entries add column if not exists contact_note  text;
+alter table public.entries add column if not exists last_contact  date;
+alter table public.entries add column if not exists website       text;
+alter table public.entries add column if not exists answer_by     date;
+alter table public.entries add column if not exists pay_by        date;
+alter table public.entries add column if not exists setup_at      date;
+alter table public.entries add column if not exists cost_items    jsonb;
+alter table public.entries add column if not exists currency      text;
 alter table public.entries add column if not exists archived      boolean not null default false;
 alter table public.entries add column if not exists is_suggestion boolean not null default false;
 alter table public.entries add column if not exists source        text;
@@ -103,10 +131,14 @@ begin
     alter table public.entries add constraint entries_visit_order
       check (visit_end is null or visit_start is null or visit_end >= visit_start);
   end if;
+  if not exists (select 1 from pg_constraint where conname = 'entries_cost_items_list') then
+    alter table public.entries add constraint entries_cost_items_list
+      check (cost_items is null or jsonb_typeof(cost_items) = 'array');
+  end if;
 end $$;
 
 -- status/category CHECK-Constraints idempotent nachrüsten. Auf upgradeten DBs
--- wurden diese Spalten evtl. per "add column" OHNE Check ergänzt — dann könnten
+-- wurden diese Spalten evtl. per "add column" OHNE Check ergänzt: dann könnten
 -- beliebige Werte in status/category landen, die im Frontend in Klassennamen
 -- fließen. Drop-if-exists + Add erzwingt die kanonische Whitelist serverseitig.
 -- (Auf einer frischen DB ersetzt dies die gleichnamigen Inline-Constraints 1:1.)
@@ -118,7 +150,7 @@ begin
 
   alter table public.entries drop constraint if exists entries_status_check;
   alter table public.entries add constraint entries_status_check
-    check (status in ('offen','beworben','wartet','zugesagt','abgesagt'));
+    check (status in ('offen','beworben','wartet','warteliste','zugesagt','abgesagt'));
 end $$;
 
 create table if not exists public.attachments (
@@ -213,6 +245,18 @@ $$;
 revoke all on function public.is_allowed() from public, anon;
 grant execute on function public.is_allowed() to authenticated;
 
+-- Liefert nur das heutige Datum. Ein Zeitgeber ruft sie auf, damit die Datenbank
+-- nicht einschläft. Liest keine Tabelle, darum auch ohne Anmeldung erlaubt.
+create or replace function public.wach()
+returns date
+language sql
+stable
+security invoker
+set search_path = ''
+as $$ select current_date $$;
+revoke all on function public.wach() from public;
+grant execute on function public.wach() to anon, authenticated;
+
 -- ---------------------------------------------------------------------------
 -- Row Level Security
 -- Kein öffentlicher Zugriff. Nur eingeloggte, freigeschaltete Nutzer.
@@ -223,7 +267,7 @@ alter table public.entries       enable row level security;
 alter table public.attachments   enable row level security;
 
 -- ALLE bestehenden Policies auf diesen drei Tabellen restlos entfernen, BEVOR
--- unsere restriktiven neu angelegt werden. RLS-Policies OR-verknüpfen sich —
+-- unsere restriktiven neu angelegt werden. RLS-Policies OR-verknüpfen sich:
 -- eine übrig gebliebene freizügige Policy (z.B. „for all to public using (true)")
 -- würde die restriktiven aushebeln. Der Loop erwischt auch fremd benannte Policies.
 do $$
@@ -275,19 +319,21 @@ revoke insert, update on public.entries from authenticated;
 grant insert (
   name, category, city, country, lat, lng, dates_text, event_start, event_end,
   deadline, deadline_text, status, link, contact, note, cost, visit_start,
-  visit_end, archived,
-  is_suggestion
+  visit_end, archived, is_suggestion,
+  organiser, contact_name, contact_role, contact_email, contact_phone, contact_lang, contact_note,
+  last_contact, website, answer_by, pay_by, setup_at, cost_items, currency
 ) on public.entries to authenticated;
 grant update (
   name, category, city, country, lat, lng, dates_text, event_start, event_end,
   deadline, deadline_text, status, link, contact, note, cost, visit_start,
-  visit_end, archived,
-  is_suggestion
+  visit_end, archived, is_suggestion,
+  organiser, contact_name, contact_role, contact_email, contact_phone, contact_lang, contact_note,
+  last_contact, website, answer_by, pay_by, setup_at, cost_items, currency
 ) on public.entries to authenticated;
 grant select, insert, update, delete on public.attachments to authenticated;
 
 -- anon (öffentlich, ohne Login) UND die PUBLIC-Pseudorolle bekommen KEINERLEI
--- Tabellenzugriff. Explizit entziehen — falls in einer früheren Version oder per
+-- Tabellenzugriff. Explizit entziehen: falls in einer früheren Version oder per
 -- Supabase-/Postgres-Default etwas an anon oder public ging. Die authenticated-
 -- Grants oben bleiben davon unberührt. Es wird bewusst NICHTS zurückgegeben.
 revoke all on public.allowed_users from anon, public;

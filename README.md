@@ -15,25 +15,25 @@ lokal im Browser mit Beispieldaten.
 
 ## Was kann die App?
 
-- **Karte, grosse Liste und Monatskalender** mit klarer Umschaltung. Im Kalender
-  zeigen farbige Balken den ganzen Termin; ein dunkles Besuchsband markiert,
-  wann ihr tatsächlich vor Ort seid.
-- **Marker mit Farbe und Kategorie-Icon** (Festival, Markt, Messe, Sonstiges),
-  damit man sie auch ohne Farblegende erkennt.
-- **Detail-Ansicht** je Eintrag mit klar gruppierten Infos, direkt bearbeitbarer
-  Notiz, Status, Bearbeiten, Archivieren und „In Google/Apple Maps öffnen".
-- **Neuer Eintrag** mit drei Wegen, die Position zu setzen: Ort suchen,
-  auf der Karte tippen oder einen Maps-Link / Koordinaten einfügen.
-- **Kompaktes Filtermenü** mit direkten Reitern für Land, Art und Status,
-  mehrspaltiger Mehrfachauswahl und Trefferzahlen. Die Sortierung nach Land,
-  Deadline, Termin oder Name bleibt bewusst separat.
-- **Aktiv · Zu kuratieren · Archiv**: recherchierte Kandidaten zuerst prüfen,
-  dann übernehmen oder verwerfen. Vorschläge stören die aktive Deadline-Liste nicht.
-- **Grosse Listenansicht** am Laptop; beim Öffnen eines Ortes bleibt die Liste
-  links und die Beschreibung steht fest rechts.
-- **Geteilt in Echtzeit**: Änderungen der anderen Person erscheinen live (mit Supabase).
-- **Anhänge**: PDFs/Bilder pro Eintrag (nur mit Supabase).
-- **Zum Homescreen** hinzufügbar (eigener Name + Icon).
+- **Fristen** als erste Ansicht: die nächste Frist gross, danach alle weiteren nach
+  Monat, daneben Antworten, Zusagen, Warteliste und was zu prüfen ist.
+- **Karte, Liste und Monatskalender.** Auf der Karte wird, was sich berühren würde,
+  ein Feld mit der Anzahl, das eine Liste öffnet. Im Kalender stehen die Fristen in
+  einer eigenen Zeile, lange Märkte als Balken, eure Besuche darunter.
+- **Eintrag** mit Weg der Bewerbung (Offen, Beworben, Wartet) und Ergebnis (Zugesagt,
+  Warteliste, Abgesagt), Kontaktperson, Anmeldeformular und Webseite als Knöpfen,
+  Terminen, Kosten mit Summe, Notiz, Besuch, Anhängen und Kalenderdatei.
+- **Neuer Eintrag** in drei Schritten: Name, Ort, Frist. Ort suchen, auf der Karte
+  wählen oder einen Karten-Link einfügen. Alles Weitere ist aufklappbar.
+- **Suche und Filter** nach Land, Art und Status, gleich für Karte, Liste und Kalender.
+- **Aktiv, Vorschläge, Archiv.** Vorschläge stören die Fristen nicht.
+- **Geteilt in Echtzeit** mit Supabase. Haben beide gleichzeitig geändert, fragt die App.
+- **Ohne Netz** zeigt sie den letzten Stand dieses Geräts, nur zum Lesen.
+- Hell und dunkel nach dem System, zum Homescreen hinzufügbar.
+
+Kontaktperson, Webseite, Warteliste, Kosten in Teilen und die Termine «Antwort bis»,
+«Zahlen bis» und «Aufbau» erscheinen, sobald die Datenbank die neuen Felder kennt
+(`db/2026-12-29/LIESMICH.md`). Vorher läuft die App mit den bisherigen Feldern.
 
 ---
 
@@ -51,9 +51,13 @@ Dann im Browser **http://localhost:8123** öffnen.
 > Direkt per Doppelklick auf `index.html` (also `file://…`) funktioniert **nicht**
 > zuverlässig — bitte immer über einen kleinen Server öffnen wie oben.
 
-Ohne eingetragenes Supabase startet die App im **Demo-Modus**: Beispieldaten,
-alles lokal im Browser gespeichert, kein Login. Ein kleiner Hinweis
-„Demo-Modus · nicht geteilt" steht oben rechts.
+Ohne eingetragenes Supabase startet die App im **Demo-Modus**: erfundene Märkte aus
+`demo/seed-demo.js`, alles lokal im Browser, kein Login. Oben rechts steht dann
+«Demo, nicht geteilt», dort lässt sie sich auch zurücksetzen.
+
+**Prüfen:** `bash scripts/full-test.sh` (Syntax, Datenschicht, Start ohne Netz, SQL auf
+einer Wegwerf-Datenbank, Texte, Klicks im Browser). Die Klicks brauchen die Workbench
+von Kaio; ohne sie: `WINDROSE_OHNE_BROWSER=1 bash scripts/full-test.sh`.
 
 ---
 
@@ -150,11 +154,9 @@ Anmelde-Button, kein Code), Betreff `Anmelden bei Windrose`.
 Leere. Die App gibt beim Anmelden zusätzlich die aktuelle Seiten-URL als
 `emailRedirectTo` mit.
 
-> Der **Code-Weg ist bewusst deaktiviert** — es gibt nur den Magic-Link. Die
-> Code-Logik liegt noch versteckt im Code (`#auth-code-fallback` in
-> `index.html`), falls sie je wieder gebraucht wird: Toggle-Button wieder
-> einbauen und `{{ .Token }}` in die Mail-Vorlage aufnehmen, mehr braucht es
-> nicht.
+> Der **Code-Weg ist bewusst aus**, es gibt nur den Magic-Link. Falls er je gebraucht
+> wird: in `config.js` `emailCode: true` setzen und `{{ .Token }}` in die
+> Mail-Vorlage aufnehmen.
 
 **Neue Konten sperren (empfohlen):** In `config.js` steht `shouldCreateUser: true`,
 damit sich Leandra und Arno **das erste Mal** anmelden (und ihr Konto entsteht)
@@ -169,41 +171,43 @@ werden nach dem Login sofort wieder abgemeldet).
 ## Keepalive (Free-Tier nicht einschlafen lassen)
 
 Supabase pausiert Projekte im kostenlosen Plan nach längerer Inaktivität.
-Die Datei **`.github/workflows/keepalive.yml`** pingt darum einmal täglich
-automatisch die Supabase-REST-Schnittstelle an (Erfolg nur bei HTTP 2xx, mit
-einem zweiten Versuch bei Fehlern).
+Die Datei **`.github/workflows/keepalive.yml`** fragt darum einmal täglich die
+Datenbank nach dem heutigen Datum (Funktion `wach()` aus
+`db/2026-12-29/3-wach.sql`). Kommt nach drei Versuchen kein Datum, wird der Job
+rot und GitHub schickt eine Mail.
 
 Damit das funktioniert, im GitHub-Repo unter
-**Settings → Secrets and variables → Actions** hinterlegen:
+**Settings, Secrets and variables, Actions** hinterlegen:
 
-- **Variable** (Reiter „Variables"): `SUPABASE_URL` = eure Project URL
-- **Secret** (Reiter „Secrets"): `SUPABASE_ANON_KEY` = euer anon-Key
+- **Variable**: `SUPABASE_URL` = eure Project URL
+- **Secret**: `SUPABASE_ANON_KEY` = euer anon-Key
 
-Fehlen beide, überspringt sich der Job ohne Fehler. Der Ablauf lässt sich unter
-**Actions → Supabase Keepalive → Run workflow** auch manuell testen.
+Fehlt eines davon, wird der Job ebenfalls rot. Der Ablauf lässt sich unter
+**Actions, Supabase Keepalive, Run workflow** auch manuell testen.
 
 ---
 
 ## Projektstruktur
 
 ```
-index.html                     App-Gerüst (HTML)
-styles.css                     Design (Papier/Tinte, Fraunces + IBM Plex)
-config.js                      Supabase-Zugang — leer = Demo-Modus
-seed.js                        Beispieldaten (Demo + Quelle für seed.sql)
-data.js                        Datenschicht (Demo/localStorage bzw. Supabase)
-map.js                         Karte (Leaflet)
-app.js                         UI, Filter, Detail, Formular, Login
-manifest.json + icon.svg       „Zum Homescreen"-Icon & -Name
-db/setup.sql                   Supabase-Schema, RLS, Storage, Realtime
-db/patch-2026-07-23-kalender.sql  Besuchstage für bestehende Projekte
-db/seed.sql                    Beispieldaten fürs SQL-Setup
-db/suggestions.sql             223 Vorschläge zum Prüfen
-db/suggestions-review.md       Lesbare Rechercheübersicht nach Ländern
-scripts/generate-seed-sql.js   Erzeugt db/seed.sql aus seed.js
-scripts/curate-claude-suggestions.js  Prüft/bereinigt den Rechercheimport
-.github/workflows/keepalive.yml Wöchentlicher Supabase-Ping
-studio_arno_vertrieb-7.html    Ursprünglicher Prototyp (nur Referenz)
+index.html                     Gerüst und Ladebild
+app.js                         Ansichten, Eintrag, Formular, Anmeldung
+map.js + europa.js             Karte: eigene Umrisse, nah dran Strassen von OpenFreeMap
+data.js                        Datenschicht (Demo oder Supabase), letzter Stand ohne Netz
+sw.js                          Start ohne Netz (nur die App, keine Einträge)
+styles.css + fonts/            Design und Schrift
+config.js                      Supabase-Zugang, leer = Demo
+demo/seed-demo.js              erfundene Märkte für die Demo
+seed.js                        kuratierte Standorte, nur Quelle für db/seed.sql (ohne Kontakte, die stehen nur in der Datenbank)
+vendor/                        Supabase und MapLibre in fester Fassung
+manifest.json + icon*          Name und Zeichen für den Homescreen
+db/setup.sql                   Schema, Rechte, Speicher, Echtzeit (für neue Projekte)
+db/2026-12-29/                 Änderungen für die bestehende Datenbank, je mit Rückweg
+db/seed.sql, db/suggestions.sql  Standorte und Vorschläge
+scripts/full-test.sh           die ganze Prüfung
+scripts/generate-seed-sql.js   erzeugt db/seed.sql aus seed.js
+.github/workflows/keepalive.yml  täglicher Ruf an Supabase
+studio_arno_vertrieb-7.html    ursprünglicher Prototyp (nur Referenz)
 ```
 
 Der Prototyp `studio_arno_vertrieb-7.html` bleibt als Referenz liegen und wird

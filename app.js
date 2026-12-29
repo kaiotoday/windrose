@@ -1,1781 +1,678 @@
 /* ============================================================================
-   Windrose — App-Logik (UI, Filter, Detail, Formular, Auth, Anhänge)
-   Klassisches Script, teilt sich window.SO mit data.js und map.js.
+   Windrose: Ansichten und Bedienung
+   Fristen, Karte, Liste, Kalender, Eintrag, Formular, Anmeldung.
+   Braucht data.js (SO.store), europa.js und map.js. Eingaben gehen nur durch esc() in die Seite.
    ========================================================================== */
 (function (SO) {
   "use strict";
+  var store = SO.store, esc = SO.esc, pd = SO.pd, iso = SO.iso, diff = SO.diff, days = SO.days, status = SO.status, safe = SO.safeUrl, CATS = SO.CATS, ST = SO.ST;
+  function $(s, r) { return (r || document).querySelector(s); }
+  function $$(s, r) { return [].slice.call((r || document).querySelectorAll(s)); }
+  function data() { return store.list(); }
+  function get(id) { return store.getById(id); }
+  function wide() { return innerWidth >= 900; }
+  var CALM = matchMedia("(prefers-reduced-motion: reduce)"), TODAY = SO.today();
 
-  var store = SO.store;
-  var esc = SO.esc;
-  var safeUrl = SO.safeUrl;
-
-  // ---------- Nominatim (OSM) — Endpunkt, Rate-Limit, Cache ----------
-  // OSM-Nutzungsregeln: max. 1 Anfrage/Sekunde, keine Autocomplete-Flut.
-  // Ein gemeinsamer Rate-Limiter gilt für Suche UND Reverse-Geocoding.
-  var NOMINATIM_BASE = "https://nominatim.openstreetmap.org";
-  var NOMINATIM_MIN_INTERVAL = 1200; // ms zwischen ZWEI beliebigen Anfragen
-  var lastNominatimAt = 0;
-  var geoCache = {}; // query -> results (In-Memory-Cache)
-
-  // Führt fn nur aus, wenn seit der letzten Nominatim-Anfrage genug Zeit verging.
-  // Sonst: Aufruf verwerfen (mit optionaler Meldung) statt zu queuen/spammen.
-  function nominatimGate() {
-    var now = Date.now();
-    if (now - lastNominatimAt < NOMINATIM_MIN_INTERVAL) return false;
-    lastNominatimAt = now;
-    return true;
+  // ============================================================================
+  //  Bewegung: nur Zugabe. Der Zustand steht schon, bevor sie beginnt, und nichts wartet auf ihr Ende.
+  //  Alles läuft über move(): wer im Gerät weniger Bewegung wünscht, bekommt keine.
+  // ============================================================================
+  function move(n, frames, ms, wait, more) {
+    if (!n || CALM.matches || !n.animate) return null;
+    var a = n.animate(frames, Object.assign({ duration: ms, delay: wait || 0, easing: "cubic-bezier(.2,.7,.2,1)", fill: "backwards" }, more));
+    // Steht die Uhr der Bewegungen still (Fenster verdeckt), darf trotzdem nichts unsichtbar bleiben.
+    setTimeout(function () { if (a.playState === "running") a.finish(); }, ms + (wait || 0) + 80); return a;
+  }
+  function from(x, y) { return [{ opacity: 0, transform: "translate(" + x + "px," + y + "px)" }, { opacity: 1, transform: "none" }]; }
+  // Ein geschlossenes Blatt ist sofort zu und nicht mehr bedienbar, nur sein Bild gleitet noch weg.
+  function leave(n, frames, ms) {
+    ms = ms || 200; n.hidden = true; var a = move(n, frames, ms, 0, { easing: "ease-in", fill: "both" }); if (!a) return;
+    n.classList.add("leaving"); n.inert = true; n.away = a; setTimeout(function () { if (n.away === a) stay(n); }, ms);
+  }
+  function stay(n) { if (n.away) n.away.cancel(); n.away = null; n.inert = false; n.classList.remove("leaving"); }
+  // Öffnen: die Nadel schwingt einmal ein (beim Laden begonnen, im Kopf fertig), die Zahl zählt auf ihren Wert, die Zeilen kommen nacheinander.
+  function swinging() { var n = $("#load .nd"), a = n && n.getAnimations && n.getAnimations()[0]; return a ? a.currentTime || 0 : -1; }
+  function swing(n, at) { if (!n || at < 0) return; n.style.animationDelay = -at + "ms"; n.classList.add("swing"); }
+  function opening() {
+    if (S.opened) return; S.opened = true; countDown($("#start .cnt b"));
+    [".mth h3,#start .dep", ".arr"].forEach(function (q) { $$("#start " + q).forEach(function (n, i) { move(n, from(0, 8), 220, 80 + Math.min(i, 12) * 28); }); });
+  }
+  function countDown(b) {
+    var n = b && !CALM.matches ? Number(b.textContent) : NaN, t0 = performance.now(), ms = 600; if (!(n > 0)) return;
+    move(b.nextElementSibling, [{ opacity: 0 }, { opacity: 1 }], 200, ms - 100); // «Tage» kommt erst, wenn die Zahl steht: sonst rückt es
+    (function f() { var k = Math.min(1, (performance.now() - t0) / ms), more = Math.round(9 * Math.pow(1 - k, 2)); if (!b.isConnected) return; b.textContent = n + more; if (more) requestAnimationFrame(f); })();
+    setTimeout(function () { b.textContent = n; }, ms);
+  }
+  // Zeile und Eintrag sind dasselbe Ding: die Zeile wächst zum Blatt, ihr Name wird zur Überschrift, und beim Schliessen geht es zurück an den Platz.
+  // Es bewegen sich nur zwei Abbilder (Fläche und Name), Zeile und Blatt selbst stehen schon.
+  function rect(n) { return n ? n.getBoundingClientRect() : null; }
+  function nameOf(n) { return n && (n.querySelector("strong,h2") || n); }
+  function onto(a, b, sx, sy) { return "translate(" + (a.left - b.left) + "px," + (a.top - b.top) + "px) scale(" + sx + "," + sy + ")"; }
+  function image(cls, r, frames, ms) {
+    var g = document.createElement("div"), a; g.className = cls; g.style.cssText = "left:" + r.left + "px;top:" + r.top + "px;width:" + r.width + "px;height:" + r.height + "px"; g.setAttribute("aria-hidden", "true"); document.body.appendChild(g);
+    a = move(g, frames, ms); setTimeout(function () { if (!a || a.playState !== "paused") g.remove(); }, ms); return g;
+  }
+  function become(line, el, back) { // line: { box, name, size } der Zeile
+    var to = rect(el), h = $("h2", el), hr = rect(h), ms = 280; if (!line || CALM.matches || !el.animate || !hr || line.box.bottom < 0 || line.box.top > innerHeight) return false;
+    var big = { transform: "none", opacity: 1 }, small = { transform: onto(line.box, to, line.box.width / to.width, line.box.height / to.height), opacity: 1 }, gone = { transform: small.transform, opacity: 0 };
+    image("grow", to, back ? [big, gone] : [small, big], ms); if (hr.bottom < 0 || !line.name) return true;
+    var k = line.size / parseFloat(getComputedStyle(h).fontSize), at = { transform: onto(line.name, hr, k, k) }, g = image("grow name", hr, back ? [{ transform: "none" }, at] : [at, { transform: "none" }], ms); g.textContent = h.textContent;
+    if (!back) [].slice.call(h.parentNode.children, 1, 4).forEach(function (n) { move(n, [{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], ms, 0, { easing: "linear" }); }); // Platz für den Namen im Flug
+    move(back ? line.el : h, [{ opacity: 0 }, { opacity: 0, offset: 0.98 }, { opacity: 1 }], ms, 0, { easing: "linear" }); return true; // das echte Wort übernimmt am Ende
+  }
+  function lineOf(b) { var n = b && nameOf(b); return b ? { box: rect(b), name: rect(n), el: n, size: parseFloat(getComputedStyle(n).fontSize) } : null; }
+  // Nach einem neuen Stand im offenen Eintrag: der Schritt füllt sich und die Linie läuft weiter, bei der Zusage dreht die Nadel einmal, sonst bleibt es still.
+  function stepped(raw, p0, p1) {
+    if (raw === "zugesagt") return move($("#detail .dabei .nd"), [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }], 300, 0, { easing: "ease-in-out" });
+    var b = $('#detail .track [data-st="' + raw + '"] .g'); if (!b) return; move(b, [{ transform: "scale(.7)", opacity: 0.3 }, { transform: "none", opacity: 1 }], 200);
+    if (p0 !== p1) move($("#detail .run"), [{ transform: "scaleX(" + p0 + ")" }, { transform: "scaleX(" + p1 + ")" }], 300);
   }
 
-  // ---------- DOM ----------
-  function $(id) { return document.getElementById(id); }
-  var el = {};
-  function cacheDom() {
-    [
-      "auth", "auth-form", "auth-step-email", "auth-step-code", "auth-email", "auth-send",
-      "auth-sent-text", "auth-code-toggle", "auth-code-fallback",
-      "auth-code", "auth-verify", "auth-back", "auth-msg",
-      "connError", "connRetry", "connErrorTitle", "connErrorText",
-      "app", "demoBadge", "userEmail", "btnLogout", "desktopViewSwitch",
-      "search", "sort", "archivToggle", "btnAddDesktop", "filterMenu", "filterCount",
-      "filterControls", "listFilterHost", "calendarFilterHost",
-      "filterSummary", "activeFilterCount", "countrySummary", "countryOptions", "catSummary", "statusSummary", "filterClear",
-      "suggestionCount", "suggestionTabCount",
-      "catFilters", "statusFilters", "deadlineStrip", "deadlineTags", "rows",
-      "map", "legend", "pickBanner", "pickDone",
-      "panel-calendar", "calendarTitle", "calendarPrev", "calendarToday", "calendarNext",
-      "calendarPlannedOnly", "calendarRangeSummary", "calendarGrid", "calendarUndated",
-      "scrim", "detail", "detailKicker", "detailBody",
-      "form", "formTitle", "entryForm",
-      "formConflict", "f-conflict-reload", "f-conflict-overwrite",
-      "f-id", "f-name", "f-cat", "f-status", "f-geosearch", "f-geosearchBtn", "f-geosuggest", "f-pickmap",
-      "f-paste", "f-pastehint", "f-lat", "f-lng", "f-city", "f-country",
-      "f-dates", "f-event-start", "f-event-end", "f-deadline", "f-deadlinetext",
-      "f-link", "f-contact", "f-cost", "f-note", "f-save",
-      "toasts"
-    ].forEach(function (id) { el[id] = $(id); });
-    el.tabs = Array.prototype.slice.call(document.querySelectorAll(".tab"));
-    el.catInputs = Array.prototype.slice.call(el.catFilters.querySelectorAll("input[data-cat]"));
-    el.statusInputs = Array.prototype.slice.call(el.statusFilters.querySelectorAll("input[data-status]"));
-    el.segBtns = Array.prototype.slice.call(el.archivToggle.querySelectorAll(".seg-btn"));
-    el.viewBtns = Array.prototype.slice.call(el.desktopViewSwitch.querySelectorAll("[data-view-target]"));
-    el.filterTabs = Array.prototype.slice.call(el.filterMenu.querySelectorAll("[data-filter-tab]"));
-    el.filterPanels = Array.prototype.slice.call(el.filterMenu.querySelectorAll("[data-filter-panel]"));
+  // ============================================================================
+  //  Texte und Zeichen
+  // ============================================================================
+  var MON = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+  var MS = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."];
+  function add(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+  function fmt(i, y) { var d = pd(i); return d ? d.getDate() + ". " + MS[d.getMonth()] + (y === false ? "" : " " + d.getFullYear()) : ""; }
+  function range(a, b) {
+    var x = pd(a), y = pd(b); if (!x) return fmt(b); if (!y || a === b) return fmt(a);
+    if (x.getFullYear() === y.getFullYear()) return (x.getMonth() === y.getMonth() ? x.getDate() + "." : fmt(a, false)) + " bis " + fmt(b);
+    return fmt(a) + " bis " + fmt(b);
   }
+  function inDays(n) { return n === null ? "" : n === 0 ? "heute" : n === 1 ? "morgen" : n > 1 ? "in " + n + " Tagen" : n === -1 ? "gestern vorbei" : "seit " + -n + " Tagen vorbei"; }
+  // Alte Texte enthalten Bereichsstriche («20.-22. November» mit langem Strich): beim Zeigen steht «bis».
+  function plain(t) { return String(t || "").replace(/(\d\.?|[a-zäé]{3,})\s*[\u2013\u2014]\s*(?=\d)/gi, "$1 bis ").replace(/\s*[\u2013\u2014]\s*/g, ", "); }
+  function place(e) { return [e.city, e.country].filter(Boolean).join(", "); }
+  function dates(e) { return e.dates_text ? plain(e.dates_text) : range(e.event_start, e.event_end); }
+  function due(e) { return pd(e.deadline) ? fmt(e.deadline) : plain(e.deadline_text) || "laufend"; }
+  function lastDay(e) { return days(e.event_end || e.event_start); }
+  // Wie nah die Frist ist: u0 letzte drei Tage, u1 zwei Wochen, u2 sechs Wochen, u3 später oder ohne Datum. Nur solange die Bewerbung offen ist.
+  function level(e) { var n = days(e.deadline); return status(e) !== "offen" ? "" : n === null || n > 42 ? "u3" : n > 14 ? "u2" : n > 3 ? "u1" : "u0"; }
+  // Währung eines Eintrags: gespeichert, sonst die erste, die im früheren Text steht. Eine unbekannte bleibt, wie sie ist.
+  var CUR = ["CHF", "EUR", "DKK", "NOK", "SEK", "PLN", "CZK", "HUF", "GBP"], SIGN = { "€": "EUR", "£": "GBP", "zł": "PLN", "kč": "CZK", ft: "HUF", euro: "EUR", franken: "CHF" }, KR = { "Dänemark": "DKK", Norwegen: "NOK", Schweden: "SEK" };
+  function curOf(e) {
+    if (!e || e.currency) return e ? e.currency : ""; var m = new RegExp("(^|[^a-zà-ž])(" + CUR.join("|") + "|euro|franken|zł|kč|ft|kr)(?![a-zà-ž])|[€£]", "i").exec(e.cost || ""), s = m ? m[2] || m[0] : "";
+    return /^kr$/i.test(s) ? KR[e.country] || "" : SIGN[s.toLowerCase()] || s.toUpperCase();
+  }
+  function money(n, cur) { return (cur || "CHF") + " " + Number(n).toFixed(n % 1 ? 2 : 0).replace(/\B(?=(\d{3})+(?!\d))/g, "\u2019"); }
+  function sum(l) { return l.reduce(function (a, c) { return a + c[1]; }, 0); }
+  function many(n, one, more) { return n + " " + (n === 1 ? one : more); }
 
-  // ---------- Zustand ----------
-  var state = {
-    view: "map",
-    pool: "aktiv",
-    cats: new Set(SO.CATEGORIES),
-    countries: new Set(),
-    statuses: new Set(["offen", "beworben", "wartet", "zugesagt", "abgesagt", "verpasst"]),
-    search: "",
-    sort: "deadline",
-    calendarDate: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
-    calendarPlannedOnly: false,
-    selectedId: null,
-    detailId: null,
-    editingId: null,
-    openSheet: null,
-    returnFocus: null,
-    pickActive: false
+  var KIND = {
+    markt: '<path d="M3 9.5 5 4h14l2 5.5M4.5 10v10M19.5 10v10M3 9.5c0 3 4.5 3 4.5 0 0 3 4.5 3 4.5 0 0 3 4.5 3 4.5 0 0 3 4.5 3 4.5 0"/>',
+    festival: '<path d="M6 21V4M6 4l12 4-12 5"/>', messe: '<path d="M4 4h16v16H4zM4 12h16M12 4v16"/>', sonstiges: '<path d="m12 3 9 9-9 9-9-9z"/>'
   };
-  var FILTER_STATUSES = ["offen", "beworben", "wartet", "zugesagt", "abgesagt", "verpasst"];
-  var mapInited = false;
-  var detailAtts = {}; // id -> attachment (für Löschen)
-
-  // ============================================================================
-  //  Toast
-  // ============================================================================
-  SO.toast = function (msg, type) {
-    var t = document.createElement("div");
-    t.className = "toast" + (type ? " is-" + type : "");
-    t.textContent = msg;
-    el.toasts.appendChild(t);
-    setTimeout(function () {
-      t.style.transition = "opacity .3s ease";
-      t.style.opacity = "0";
-      setTimeout(function () { t.remove(); }, 320);
-    }, 3200);
+  var ICON = {
+    start: '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>', map: '<path d="m9 5-5 2v13l5-2 6 2 5-2V5l-5 2zM9 5v13M15 7v13"/>', list: '<path d="M4 6h16M4 12h16M4 18h16"/>', cal: '<path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>', warn: '<path d="M12 4 21 20H3zM12 10v4.5M12 17.2v.3"/>', search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+    filter: '<path d="M4 7h16M7 12h10M10 17h4"/>', left: '<path d="m14 6-6 6 6 6"/>', right: '<path d="m10 6 6 6-6 6"/>', pin: '<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2"/>'
   };
+  var GLYPH = {
+    offen: '<circle cx="8" cy="8" r="6"/>', beworben: '<circle cx="8" cy="8" r="6"/><path class="f" d="M8 2a6 6 0 0 1 0 12z"/>', wartet: '<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/>',
+    zugesagt: '<circle class="f" cx="8" cy="8" r="6.6"/><path class="n" d="m5 8.2 2.2 2.2L11.2 6"/>', warteliste: '<circle cx="8" cy="8" r="6" stroke-dasharray="2.4 2.3"/><path d="M5.4 8h5.2"/>',
+    abgesagt: '<circle cx="8" cy="8" r="6"/><path d="m5.6 5.6 4.8 4.8M10.4 5.6l-4.8 4.8"/>', verpasst: '<circle cx="8" cy="8" r="6"/><path d="m3.8 12.2 8.4-8.4"/>'
+  };
+  var LOGO = '<svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path class="sq" d="M0 0h32v32H0z"/><path class="nd" d="M16 4 26 27 16 21 6 27z"/></svg>';
+  function svg(p, s, c) { return '<svg class="i ' + (c || "") + '" viewBox="0 0 24 24" width="' + (s || 20) + '" height="' + (s || 20) + '" aria-hidden="true">' + p + "</svg>"; }
+  function icon(n, s) { return svg(ICON[n], s); }
+  function kind(e, s) { return svg(KIND[SO.normCat(e)], s || 18, "kind"); }
+  function glyph(s) { return '<svg class="g" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">' + GLYPH[s] + "</svg>"; }
+  function stat(e) { var s = status(e); return '<span class="stat s-' + s + '">' + glyph(s) + ST[s] + "</span>"; }
+  // Zeichen für überfällig und die letzten Tage: Farbe allein genügt nicht.
+  function warn(e) { return !e || level(e) === "u0" ? svg(ICON.warn, 17, "warn") : ""; }
 
   // ============================================================================
-  //  Sheets
+  //  Zustand, Filter, Reihenfolge
   // ============================================================================
-  function transitionEndOnce(node, cb) {
-    var done = false;
-    function fire() {
-      if (done) return;
-      done = true;
-      node.removeEventListener("transitionend", handler);
-      cb();
-    }
-    function handler(e) {
-      if (e.target !== node) return;
-      fire();
-    }
-    node.addEventListener("transitionend", handler);
-    // Fallback, falls kein transitionend feuert
-    setTimeout(fire, 400);
+  var S = { view: "start", pool: "aktiv", q: "", sort: "deadline", cats: new Set(Object.keys(CATS)), sts: new Set(Object.keys(ST)), lands: new Set(),
+    month: new Date(TODAY.getFullYear(), TODAY.getMonth(), 1), planned: false, sel: null, sheet: null, edit: null, seen: null, dirty: false, back: null, more: {} };
+  function results() { return store.fields || data().some(function (e) { return e.status === "warteliste"; }) ? ["zugesagt", "warteliste", "abgesagt"] : ["zugesagt", "abgesagt"]; }
+  function inPool(e, p) { p = p || S.pool; return p === "archiv" ? !!e.archived : p === "vorschlag" ? !e.archived && !!e.is_suggestion : !e.archived && !e.is_suggestion; }
+  function land(e) { return String(e.country || "").trim().toLocaleLowerCase("de-CH"); }
+  function pass(e) {
+    if (!S.cats.has(SO.normCat(e)) || !S.sts.has(status(e)) || (S.lands.size && !S.lands.has(land(e)))) return false;
+    return !S.q || [e.name, e.city, e.country].join(" ").toLowerCase().indexOf(S.q) >= 0;
   }
-
-  function openSheet(name) {
-    var node = name === "form" ? el.form : el.detail;
-    var other = name === "form" ? el.detail : el.form;
-    if (!state.openSheet) state.returnFocus = document.activeElement;
-    if (other.classList.contains("is-open")) {
-      other.classList.remove("is-open");
-      transitionEndOnce(other, function () { if (!other.classList.contains("is-open")) other.hidden = true; });
-    }
-    node.hidden = false;
-    el.scrim.hidden = false;
-    el.scrim.dataset.sheet = name;
-    var modal = name === "form" || window.innerWidth < 880;
-    el.app.classList.toggle("has-detail", name === "detail");
-    node.setAttribute("aria-modal", modal ? "true" : "false");
-    if (modal) el.app.inert = true;
-    else el.app.inert = false;
-    function focusCloseButton() {
-      if (state.openSheet !== name || node.hidden) return;
-      var closeButton = node.querySelector(".sheet-close");
-      if (!closeButton) return;
-      try { closeButton.focus({ preventScroll: true }); }
-      catch (_) { closeButton.focus(); }
-    }
-    requestAnimationFrame(function () {
-      el.scrim.classList.add("is-open");
-      node.classList.add("is-open");
-      focusCloseButton();
-      // Chromium kann beim nachträglichen Setzen von `inert` den Fokus erst im
-      // nächsten Task auf <body> verschieben. Danach nochmals sicher setzen.
-      setTimeout(focusCloseButton, 60);
-    });
-    state.openSheet = name;
+  function L(x, y) { return String(x || "").localeCompare(String(y || ""), "de"); }
+  function byDue(a, b) { return String(a.deadline || "9").localeCompare(String(b.deadline || "9")); }
+  function near(a, b) { return (level(a) || "u9").localeCompare(level(b) || "u9") || byDue(a, b); }
+  function rank(e) { var n = days(e.deadline); return n === null ? 1 : n < 0 ? 2 : 0; }
+  function cmp(a, b) {
+    if (S.sort === "name") return L(a.name, b.name);
+    if (S.sort === "country") return L(a.country, b.country) || L(a.city, b.city) || L(a.name, b.name);
+    if (S.sort === "event") return L(a.event_start || "9", b.event_start || "9") || L(a.name, b.name);
+    return rank(a) - rank(b) || L(a.deadline, b.deadline) || L(a.name, b.name); // kommende Fristen, dann ohne Frist, zuletzt vorbei
   }
+  function list() { return data().filter(function (e) { return inPool(e) && pass(e); }).sort(cmp); }
+  function active(f) { return data().filter(function (e) { return inPool(e, "aktiv") && f(e); }).sort(byDue); }
+  function todo() { return active(function (e) { return status(e) === "offen" && pd(e.deadline); }); }
+  function trips() { return active(function (e) { return pd(e.visit_start) && days(e.visit_end || e.visit_start) >= 0; }).sort(function (a, b) { return L(a.visit_start, b.visit_start); }); }
 
-  function closeSheet(name) {
-    var node = name === "form" ? el.form : el.detail;
-    node.classList.remove("is-open");
-    el.scrim.classList.remove("is-open");
-    if (state.openSheet === name) state.openSheet = null;
-    if (name === "detail") el.app.classList.remove("has-detail");
-    transitionEndOnce(node, function () { if (!node.classList.contains("is-open")) node.hidden = true; });
-    transitionEndOnce(el.scrim, function () {
-      if (!el.scrim.classList.contains("is-open")) {
-        el.scrim.hidden = true;
-        delete el.scrim.dataset.sheet;
-      }
-    });
-    if (name === "detail") { clearSelection(); }
-    if (name === "form") { SO.map.clearPick(); invalidateGeo(); hideFormConflict(); }
-    setTimeout(function () {
-      if (!state.openSheet) {
-        el.app.inert = false;
-        if (state.returnFocus && state.returnFocus.isConnected && typeof state.returnFocus.focus === "function") {
-          state.returnFocus.focus();
-        }
-        state.returnFocus = null;
-      }
-    }, 410);
-  }
-
-  // Entwertet laufende Geo-Anfragen (Suche + Reverse-Geocoding), damit eine
-  // veraltete Antwort niemals ein NEUERES Formular befüllt. Wird beim Öffnen und
-  // Schließen des Formulars aufgerufen. revToken/geoAbort sind weiter unten
-  // deklariert (hoisted var), zur Laufzeit hier bereits gesetzt.
-  function invalidateGeo() {
-    revToken++;
-    if (geoAbort) { try { geoAbort.abort(); } catch (e) {} geoAbort = null; }
-  }
-
-  function clearSelection() {
-    state.selectedId = null;
-    state.detailId = null;
-    var sel = el.rows.querySelector(".row.is-selected");
-    if (sel) sel.classList.remove("is-selected");
-    if (el.calendarGrid) {
-      el.calendarGrid.querySelectorAll(".calendar-event.is-selected").forEach(function (node) {
-        node.classList.remove("is-selected");
+  // Was bei einem Eintrag der Reihe nach ansteht
+  var STEP = [["deadline", "Bewerben bis"], ["answer_by", "Antwort bis"], ["pay_by", "Zahlen bis"], ["setup_at", "Aufbau"], ["event_start", "Beginn"]];
+  function steps(e) { return STEP.filter(function (s) { return pd(e[s[0]]); }).map(function (s) { return { k: s[0], label: s[1], date: e[s[0]], n: days(e[s[0]]) }; }); }
+  function agenda() {
+    var out = []; active(function () { return true; }).forEach(function (e) {
+      var s = e.status; steps(e).forEach(function (x) {
+        if (x.k === "answer_by" && (s === "beworben" || s === "wartet" || s === "warteliste") && x.n >= -14 || (x.k === "pay_by" || x.k === "setup_at") && s === "zugesagt" && x.n >= 0) out.push(Object.assign({ e: e }, x));
       });
-    }
-    if (mapInited) SO.map.select(null);
+    }); return out.sort(function (a, b) { return L(a.date, b.date); });
   }
+  // Was an einem Eintrag fehlt oder nicht mehr stimmt
+  function lacks(e) {
+    var n = days(e.deadline), l = [], end = lastDay(e);
+    if (end !== null && end < 0) return ["Termin vorbei"]; if (SO.normStatus(e) !== "offen") return l;
+    if (n !== null && n < 0) l.push("Frist vorbei"); if (n === null) l.push("ohne feste Frist"); if (!safe(e.link) && !safe(e.website)) l.push("ohne Link"); return l;
+  }
+  function check() { return active(function (e) { return lacks(e).length; }).sort(function (a, b) { return lacks(b).length - lacks(a).length || byDue(a, b); }); }
 
   // ============================================================================
-  //  Filter + Sortierung
+  //  Gerüst
   // ============================================================================
-  function countryKey(value) {
-    return String(value || "").trim().toLocaleLowerCase("de-CH");
+  var V = [["start", "Fristen"], ["map", "Karte"], ["list", "Liste"], ["cal", "Kalender"]], bar = document.createElement("div"), map = null;
+  function build() {
+    document.body.insertAdjacentHTML("afterbegin",
+      '<div id="app" hidden><div class="head"><header class="top"><button class="brand" data-go="start" aria-label="Windrose, zur ersten Ansicht">' + LOGO + "<span>Windrose</span></button>" +
+      '<nav class="views" aria-label="Ansicht">' + V.map(function (v) { return '<button data-go="' + v[0] + '"><i class="here"></i>' + v[1] + "</button>"; }).join("") + "</nav>" +
+      '<div class="acct"><button class="btn quiet demo" data-acct aria-expanded="false"></button><button class="btn main" data-new>' + icon("plus", 18) + "Neuer Eintrag</button></div></header>" +
+      '<p class="offline" role="status" hidden></p></div>' +
+      '<main><section id="start" aria-label="Fristen"></section><section id="map" aria-label="Karte"><div class="host"></div><div class="mapbox"></div></section>' +
+      '<section id="list" aria-label="Liste"><div class="host"></div><div class="rows"></div></section><section id="cal" aria-label="Kalender"><div class="calhead"></div><div class="host"></div><div class="calbody"></div></section></main>' +
+      '<nav class="tabs" aria-label="Ansicht">' + V.map(function (v) { return '<button data-go="' + v[0] + '"><i class="here"></i>' + icon(v[0], 22) + "<span>" + v[1] + "</span></button>"; }).join("") + '<button data-new class="tabnew">' + icon("plus", 22) + "<span>Neu</span></button></nav></div>" +
+      '<div class="amenu" hidden></div><div id="gate" hidden></div><div id="scrim" hidden></div><aside id="detail" class="sheet" role="dialog" aria-label="Eintrag" hidden></aside><aside id="form" class="sheet" role="dialog" aria-modal="true" aria-label="Eintrag bearbeiten" hidden></aside><div id="toasts" aria-live="polite"></div>');
+    bar.className = "bar";
+    bar.innerHTML = '<label class="search">' + icon("search", 18) + '<input type="search" placeholder="Name oder Ort suchen" aria-label="Suche"></label>' +
+      '<div class="fwrap"><button class="btn fbtn" aria-expanded="false">' + icon("filter", 18) + 'Filter<b class="fnum" hidden></b></button><div class="pop" hidden></div></div>' +
+      '<div class="seg" role="group" aria-label="Sammlung"><button data-pool="aktiv">Aktiv</button><button data-pool="vorschlag">Vorschläge <b></b></button><button data-pool="archiv">Archiv</button></div>' +
+      '<label class="sort">Sortiert nach<select aria-label="Sortierung"><option value="deadline">Frist</option><option value="event">Termin</option><option value="country">Land</option><option value="name">Name</option></select></label><span class="count" aria-live="polite"></span>';
+    map = SO.makeMap($(".mapbox"), { S: S, esc: esc, move: move, calm: function () { return CALM.matches; }, level: level, near: near, place: place, due: due, kind: kind, glyph: glyph, icon: icon, get: get, trips: trips, mark: mark,
+      covers: function () { return S.sheet === "detail"; }, picked: function () { open("form"); S.dirty = true; } });
   }
 
-  function passesFilter(e) {
-    if (!state.cats.has(SO.normCat(e))) return false;
-    if (!state.statuses.has(SO.derivedStatus(e))) return false;
-    if (state.countries.size && !state.countries.has(countryKey(e.country))) return false;
-    if (state.search) {
-      var hay = ((e.name || "") + " " + (e.city || "") + " " + (e.country || "")).toLowerCase();
-      if (hay.indexOf(state.search) < 0) return false;
-    }
-    return true;
+  // Der Filter in Worten, damit niemand rätselt, warum etwas fehlt
+  function words(names, all) {
+    var l = []; if (S.lands.size) l.push(Array.from(S.lands).map(function (x) { return names[x]; }).join(", "));
+    if (S.cats.size < 4) l.push(Object.keys(CATS).filter(function (c) { return S.cats.has(c); }).map(function (c) { return CATS[c]; }).join(", ") || "keine Art");
+    var on = all.filter(function (s) { return S.sts.has(s); }), off = all.filter(function (s) { return !S.sts.has(s); });
+    if (off.length) l.push(!on.length ? "kein Status" : off.length < on.length ? "ohne " + off.map(function (s) { return ST[s]; }).join(", ") : on.map(function (s) { return ST[s]; }).join(", "));
+    return l.length ? ": " + l.join("; ") : "";
   }
-
-  function sortEntries(arr) {
-    var by = state.sort;
-    return arr.slice().sort(function (a, b) {
-      if (by === "name") return (a.name || "").localeCompare(b.name || "", "de");
-      if (by === "country") {
-        var countryOrder = (a.country || "").localeCompare(b.country || "", "de");
-        if (countryOrder) return countryOrder;
-        var cityOrder = (a.city || "").localeCompare(b.city || "", "de");
-        return cityOrder || (a.name || "").localeCompare(b.name || "", "de");
-      }
-      if (by === "event") {
-        var da = SO.parseDate(a.event_start), db = SO.parseDate(b.event_start);
-        if (!da && !db) return (a.name || "").localeCompare(b.name || "", "de");
-        if (!da) return 1;
-        if (!db) return -1;
-        return da - db;
-      }
-      // deadline (Standard): kommende Fristen aufsteigend zuerst,
-      // dann Einträge ohne Frist, ganz am Ende die abgelaufenen.
-      var ra = deadlineSortRank(a), rb = deadlineSortRank(b);
-      if (ra !== rb) return ra - rb;
-      if (ra === 1) return (a.name || "").localeCompare(b.name || "", "de"); // beide ohne Frist
-      return SO.parseDate(a.deadline) - SO.parseDate(b.deadline);            // beide kommend bzw. beide abgelaufen
-    });
+  function renderBar() {
+    var pool = data().filter(function (e) { return inPool(e); }), n = list().length, all = ["offen", "beworben", "wartet", "verpasst"].concat(results()), names = {};
+    pool.forEach(function (e) { if (land(e) && !names[land(e)]) names[land(e)] = String(e.country).trim(); });
+    S.lands.forEach(function (l) { if (!names[l]) S.lands.delete(l); });
+    var act = (S.lands.size ? 1 : 0) + (S.cats.size < 4 ? 1 : 0) + (all.some(function (s) { return !S.sts.has(s); }) ? 1 : 0);
+    $(".fnum", bar).textContent = act; $(".fnum", bar).hidden = !act; $(".fbtn", bar).classList.toggle("on", !!act);
+    $(".seg b", bar).textContent = data().filter(function (e) { return inPool(e, "vorschlag"); }).length;
+    $$(".seg button", bar).forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.pool === S.pool); });
+    $(".count", bar).textContent = many(n, "Eintrag", "Einträge") + words(names, all); $(".sort select", bar).value = S.sort;
+    function C(f) { return pool.filter(f).length; }
+    function opt(t, v, label, on, c) { return '<label><input type="checkbox" data-f="' + t + '" value="' + esc(v) + '"' + (on ? " checked" : "") + "><span>" + label + "</span><i>" + c + "</i></label>"; }
+    function so(s) { return opt("st", s, glyph(s) + ST[s], S.sts.has(s), C(function (e) { return status(e) === s; })); }
+    var p = $(".pop", bar), top = p.scrollTop;
+    p.innerHTML = '<div class="phead"><strong>Filter</strong><button class="link" data-reset>Alles zurücksetzen</button></div><div class="pcols"><fieldset><legend>Land</legend>' +
+      Object.keys(names).sort(function (a, b) { return L(names[a], names[b]); }).map(function (l) { return opt("land", l, esc(names[l]), S.lands.has(l), C(function (e) { return land(e) === l; })); }).join("") + "</fieldset><fieldset><legend>Art</legend>" +
+      Object.keys(CATS).map(function (c) { return opt("cat", c, svg(KIND[c], 16, "kind") + CATS[c], S.cats.has(c), C(function (e) { return SO.normCat(e) === c; })); }).join("") + "</fieldset><fieldset><legend>Status</legend>" +
+      ["offen", "beworben", "wartet", "verpasst"].map(so).join("") + '<p class="leg">Ergebnis</p>' + results().map(so).join("") + "</fieldset></div>"; p.scrollTop = top;
   }
-
-  // 0 = kommende Frist, 1 = keine Frist, 2 = abgelaufen
-  function deadlineSortRank(e) {
-    if (!e.deadline || !SO.parseDate(e.deadline)) return 1;
-    return SO.deadlineState(e) === "passed" ? 2 : 0;
+  function empty() {
+    var t = S.pool === "archiv" ? ["Das Archiv ist leer", "Archivierte Einträge stehen hier."] : S.pool === "vorschlag" ? ["Keine Vorschläge offen", "Neue Funde aus der Recherche erscheinen hier."] : ["Nichts gefunden", "Suche oder Filter anpassen, oder einen neuen Eintrag anlegen."];
+    return '<div class="empty"><strong>' + t[0] + "</strong><p>" + t[1] + "</p></div>";
   }
-
-  function listEntries() {
-    return sortEntries(store.list().filter(function (e) {
-      return entryInPool(e) && passesFilter(e);
-    }));
+  function since(at) { var d = new Date(at); if (isNaN(d)) return ""; var t = String(d.getHours()).padStart(2, "0") + "." + String(d.getMinutes()).padStart(2, "0") + " Uhr"; return iso(d) === iso(TODAY) ? "heute, " + t : fmt(iso(d)) + ", " + t; }
+  var connecting = false;
+  function renderState() {
+    var b = $("[data-acct]"), o = $(".offline"), off = !store.isDemo() && !store.online;
+    b.textContent = store.isDemo() ? "Demo, nicht geteilt" : "Konto"; o.hidden = !off;
+    if (off) o.innerHTML = connecting ? "<span>Wird aktualisiert, Stand " + esc(since(store.at)) + "</span>" : "<span><b>Keine Verbindung.</b> Stand " + esc(since(store.at)) + ", nur zum Lesen.</span><button class=\"link\" data-retry>Erneut versuchen</button>";
   }
-  function entryInPool(e, pool) {
-    var target = pool || state.pool;
-    if (target === "archiv") return !!e.archived;
-    if (target === "vorschlag") return !e.archived && !!e.is_suggestion;
-    return !e.archived && !e.is_suggestion;
-  }
-  function poolEntries(pool) {
-    return store.list().filter(function (e) { return entryInPool(e, pool); });
-  }
-  function mapEntries() {
-    // Karte und Liste teilen sich dieselbe Filterquelle für Aktiv, Vorschläge
-    // und Archiv.
-    return store.list().filter(function (e) {
-      return entryInPool(e) && passesFilter(e);
-    });
-  }
-
-  // ============================================================================
-  //  Badges
-  // ============================================================================
-  function deadlineBadge(e) {
-    var ds = SO.deadlineState(e);
-    var urgent = SO.showUrgency(e);
-    // „abgelaufen"/„diesen Monat" (rot/amber) nur für aktiv verfolgte Einträge.
-    if (urgent && ds === "passed") return { cls: "d-passed", text: "abgelaufen" };
-    if (urgent && ds === "thismonth") return { cls: "d-thismonth", text: "diesen Monat" };
-    // Zugesagt/abgesagt (oder nicht dringlich): Datum neutral anzeigen.
-    if (ds !== "none") return { cls: "d-upcoming", text: SO.fmtDate(e.deadline) };
-    return { cls: "d-none", text: e.deadline_text ? e.deadline_text : "laufend" };
-  }
-  function statusBadgeHtml(e) {
-    var s = SO.derivedStatus(e);
-    return '<span class="status-badge status-' + s + '">' + esc(SO.STATUS_LABEL[s]) + "</span>";
-  }
-
-  // ============================================================================
-  //  Rendering
-  // ============================================================================
   function render() {
-    renderPoolCounts();
-    renderCountryFilter();
-    renderFilterSummary();
-    renderList();
-    renderDeadlineStrip();
-    renderCalendar();
-    if (mapInited) {
-      SO.map.render(mapEntries());
-      if (state.selectedId) SO.map.select(state.selectedId);
-    }
+    if ($("#app").hidden) return; TODAY = SO.today(); renderState(); renderBar();
+    var l = list(), one = (todo()[0] || {}).id; $("#start").innerHTML = start(); if (S.opened && S.one !== one) move($("#start .first,#start .none"), from(0, 8), 200); S.one = one; $(".rows").innerHTML = l.length ? rows(l) : empty();
+    calendar(); map.pins(S.view === "start" ? active(function () { return true; }) : l); mark();
+  }
+  function mark() { $$("[data-id]").forEach(function (n) { n.classList.toggle("sel", n.dataset.id === S.sel); }); }
+  function go(v) {
+    if (v === "cal" && S.pool !== "aktiv") S.pool = "aktiv"; // der Kalender zeigt immer die aktiven
+    var was = S.shown, old = was && was !== v ? $$("[aria-current=page] .here").find(function (n) { return n.offsetWidth; }) : null, r0 = old && old.getBoundingClientRect(); S.shown = v;
+    S.view = v; $("#app").dataset.view = v; $$("[data-go]").forEach(function (b) { if (!b.classList.contains("brand")) b.setAttribute("aria-current", b.dataset.go === v ? "page" : "false"); });
+    if (v !== "start") $("#" + (v === "map" && wide() ? "list" : v) + " .host").appendChild(bar);
+    pop(false); render(); map.size(); if (!r0) return;
+    // Das dunkle Feld gleitet zum neuen Namen, der Inhalt kommt weich aus derselben Richtung.
+    var n = $$("[aria-current=page] .here").find(function (x) { return x.offsetWidth; }), r1 = n && n.getBoundingClientRect(), at = V.map(function (x) { return x[0]; });
+    if (n) move(n, [{ transform: "translateX(" + (r0.left - r1.left) + "px) scaleX(" + r0.width / r1.width + ")" }, { transform: "none" }], 200);
+    $$("main>section").forEach(function (s) { if (s.offsetWidth) move(s, from(at.indexOf(v) > at.indexOf(was) ? 12 : -12, 0), 200); });
+  }
+  function pop(on) { $(".pop", bar).hidden = !on; $(".fbtn", bar).setAttribute("aria-expanded", on); }
+
+  // ============================================================================
+  //  Fristen (erste Ansicht)
+  // ============================================================================
+  function dep(e) {
+    var d = pd(e.deadline);
+    return '<li><button class="dep ' + level(e) + '" data-id="' + esc(e.id) + '"><time datetime="' + e.deadline + '">' + d.getDate() + '</time><span class="to"><strong>' + esc(e.name) + "</strong>" + esc(place(e)) + '</span><span class="ev-on">' + esc(dates(e)) + '</span><span class="in">' + warn(e) + inDays(days(e.deadline)) + "</span></button></li>";
+  }
+  function arr(t, sub, right, id, g, late) { return '<li><button class="arr' + (late ? " late" : "") + '" data-id="' + esc(id) + '">' + (g || "") + "<span><strong>" + (late ? warn() : "") + esc(t) + "</strong>" + esc(sub) + "</span><time>" + esc(right) + "</time></button></li>"; }
+  function block(k, t, l, cap) {
+    if (!l.length) return ""; var all = S.more[k] || l.length <= cap + 1;
+    return '<section class="blk"><h3>' + t + " <i>" + l.length + "</i></h3><ul>" + (all ? l : l.slice(0, cap)).join("") + "</ul>" + (l.length > cap + 1 ? '<button class="link" data-more="' + k + '">' + (all ? "Weniger zeigen" : "Alle " + l.length + " zeigen") + "</button>" : "") + "</section>";
+  }
+  function start() {
+    var td = todo(), f = td[0], rest = td.slice(1), show = S.more.go ? rest : rest.slice(0, 9), n = f && days(f.deadline), groups = [];
+    var out = '<section class="go"><header><h1>Bewerben</h1><p>' + (td.length ? many(td.length, "Frist offen", "Fristen offen") : "Keine Frist offen") + "</p></header>";
+    if (f) out += '<div class="first ' + level(f) + '"><p class="cnt">' + (n ? "<b>" + n + "</b><span>" + (n === 1 ? "Tag" : "Tage") + "</span>" : '<b class="now">heute</b>') + '</p><div><p class="k">Nächste Frist: ' + warn(f) + fmt(f.deadline) + "</p><h2>" + esc(f.name) + "</h2><p>" + esc([place(f), dates(f)].filter(Boolean).join(", ")) + '</p><div class="acts"><button class="btn main" data-id="' + esc(f.id) + '">Ansehen</button><button class="btn" data-applied="' + esc(f.id) + '">Ist beworben</button></div></div></div>';
+    else out += '<div class="none"><h2>Alles beworben.</h2><p>' + (data().length ? "Sobald ein Eintrag eine Frist hat, steht sie hier." : "Noch kein Eintrag da.") + '</p><div class="acts"><button class="btn main" data-new>' + icon("plus", 18) + "Neuer Eintrag</button></div></div>";
+    show.forEach(function (e) { var d = pd(e.deadline), k = d.getFullYear() * 12 + d.getMonth(), g = groups[groups.length - 1]; if (!g || g.k !== k) groups.push(g = { k: k, m: d.getMonth(), l: [] }); g.l.push(e); });
+    if (show.length) out += '<div class="plan-h" aria-hidden="true"><span>Monat</span><span>Tag</span><span>Markt</span><span>Termin</span><span>Frist</span></div>' + groups.map(function (g) { return '<div class="mth"><h3>' + MS[g.m].replace(".", "") + "</h3><ul>" + g.l.map(dep).join("") + "</ul></div>"; }).join("");
+    if (rest.length > 9) out += '<button class="btn" data-more="go">' + (S.more.go ? "Weniger zeigen" : "Alle " + rest.length + " zeigen") + "</button>";
+    var wait = active(function (e) { return e.status === "beworben" || e.status === "wartet"; }), maybe = active(function (e) { return e.status === "warteliste"; });
+    var yes = active(function (e) { var x = lastDay(e); return e.status === "zugesagt" && (x === null || x >= 0); }).sort(function (a, b) { return L(a.event_start || "9", b.event_start || "9"); }), chk = check();
+    function line(e, right) { return arr(e.name, place(e), right, e.id, glyph(status(e))); }
+    return out + '</section><section class="back"><header><h1>Antworten</h1><p>' + wait.length + " unterwegs, " + yes.length + " zugesagt</p></header>" +
+      block("next", "Was ansteht", agenda().map(function (x) { return arr(x.label.replace(" bis", "") + (x.n < 0 ? " überfällig" : ""), x.e.name, fmt(x.date, false), x.e.id, "", x.n < 0); }), 5) +
+      block("yes", "Zugesagt", yes.map(function (e) { return line(e, dates(e)); }), 6) + block("maybe", "Warteliste", maybe.map(function (e) { return line(e, dates(e)); }), 6) +
+      block("wait", "Unterwegs", wait.map(function (e) { return line(e, ST[e.status]); }), 6) + block("chk", "Zu prüfen", chk.map(function (e) { return line(e, lacks(e).join(", ")); }), 6) + "</section>";
   }
 
-  function renderList() {
-    var items = listEntries();
-    el.filterCount.textContent = items.length + (items.length === 1 ? " Eintrag" : " Einträge");
-    if (!items.length) {
-      var emptyTitle = state.pool === "archiv" ? "Archiv ist leer" :
-        state.pool === "vorschlag" ? "Nichts zu kuratieren" : "Nichts gefunden";
-      var emptyText = state.pool === "archiv" ? "Archivierte Einträge tauchen hier auf." :
-        state.pool === "vorschlag" ? "Neue Recherchevorschläge erscheinen hier nach dem nächsten Datenimport." :
-        "Passe Suche oder Filter an — oder leg einen neuen Eintrag an.";
-      el.rows.innerHTML =
-        '<div class="empty"><div class="empty-title">' + emptyTitle +
-        '</div><div class="empty-sub">' + emptyText + "</div></div>";
-      return;
-    }
-    el.rows.innerHTML = items.map(function (e) {
-      var d = deadlineBadge(e);
-      var place = [e.city, e.country].filter(Boolean).join(", ");
-      // Fällt dates_text weg, aber event_start ist gesetzt: Datum formatiert zeigen.
-      var termin = e.dates_text || dateRange(e.event_start, e.event_end);
-      var cat = SO.normCat(e);
-      return '<div class="row row-' + cat + (e.archived ? " is-archived" : "") +
-        (e.is_suggestion ? " is-suggestion" : "") +
-        (e.id === state.selectedId ? " is-selected" : "") + '" data-id="' + esc(e.id) + '" tabindex="0" role="button">' +
-        '<span class="chip-dot" style="background:' + (SO.CAT_COLOR[cat] || "#999") + '"></span>' +
-        '<div class="row-main">' +
-        '<p class="row-name">' + esc(e.name) + "</p>" +
-        '<div class="row-meta">' +
-        (place ? '<span class="m">' + iconPin() + esc(place) + "</span>" : "") +
-        (termin ? '<span class="m">' + iconCal() + esc(termin) + "</span>" : "") +
-        "</div></div>" +
-        '<div class="row-badges">' +
-        (e.is_suggestion ? '<span class="suggestion-badge">Vorschlag</span>' : "") +
-        statusBadgeHtml(e) +
-        '<span class="badge badge-deadline ' + d.cls + '">' + esc(d.text) + "</span>" +
-        "</div></div>";
-    }).join("");
-  }
-
-  function renderPoolCounts() {
-    var count = poolEntries("vorschlag").length;
-    el.suggestionCount.textContent = count;
-    if (el.suggestionTabCount) {
-      el.suggestionTabCount.textContent = count;
-      el.suggestionTabCount.hidden = count === 0;
-      var tab = el.suggestionTabCount.closest(".tab");
-      if (tab) tab.setAttribute("aria-label", "Zu kuratieren, " + count + (count === 1 ? " Vorschlag" : " Vorschläge"));
-    }
-  }
-
-  function renderFilterSummary() {
-    var catCount = state.cats.size;
-    var catText = catCount === SO.CATEGORIES.length ? "Alle Arten" :
-      catCount === 0 ? "Keine Art" : catCount + (catCount === 1 ? " Art" : " Arten");
-    var statusCount = state.statuses.size;
-    var statusText = statusCount === FILTER_STATUSES.length ? "Alle Status" :
-      statusCount === 0 ? "Kein Status" : statusCount + " Status";
-    var countryText = el.countrySummary.textContent || "Alle Länder";
-    var activeGroups = (state.countries.size ? 1 : 0) +
-      (catCount !== SO.CATEGORIES.length ? 1 : 0) +
-      (statusCount !== FILTER_STATUSES.length ? 1 : 0);
-
-    el.catSummary.textContent = catText;
-    el.statusSummary.textContent = statusText;
-    el.filterSummary.textContent = activeGroups ? [countryText, catText, statusText].join(" · ") : "Alle Einträge";
-    el.activeFilterCount.textContent = activeGroups;
-    el.activeFilterCount.hidden = activeGroups === 0;
-    el.filterMenu.classList.toggle("has-active-filters", activeGroups > 0);
-
-    el.catInputs.forEach(function (input) { input.checked = state.cats.has(input.dataset.cat); });
-    el.statusInputs.forEach(function (input) { input.checked = state.statuses.has(input.dataset.status); });
-
-    var catCounts = { festival: 0, markt: 0, messe: 0, sonstiges: 0 };
-    var statusCounts = { offen: 0, beworben: 0, wartet: 0, zugesagt: 0, abgesagt: 0, verpasst: 0 };
-    poolEntries().forEach(function (entry) {
-      catCounts[SO.normCat(entry)]++;
-      statusCounts[SO.derivedStatus(entry)]++;
-    });
-    el.catFilters.querySelectorAll("[data-cat-count]").forEach(function (node) {
-      node.textContent = catCounts[node.dataset.catCount] || 0;
-    });
-    el.statusFilters.querySelectorAll("[data-status-count]").forEach(function (node) {
-      node.textContent = statusCounts[node.dataset.statusCount] || 0;
-    });
-  }
-
-  function renderCountryFilter() {
-    // Null-Prototyp: frei eingegebene Ländernamen wie "__proto__" oder
-    // "constructor" dürfen nicht mit Object-Eigenschaften kollidieren.
-    var countries = Object.create(null);
-    var available = poolEntries();
-    available.forEach(function (e) {
-      var label = String(e.country || "").trim();
-      var key = countryKey(label);
-      if (!key) return;
-      if (!countries[key]) countries[key] = { label: label, count: 0 };
-      countries[key].count++;
-    });
-
-    var keys = Object.keys(countries).sort(function (a, b) {
-      return countries[a].label.localeCompare(countries[b].label, "de");
-    });
-    Array.from(state.countries).forEach(function (key) {
-      if (keys.indexOf(key) === -1) state.countries.delete(key);
-    });
-
-    var fragment = document.createDocumentFragment();
-    keys.forEach(function (key) {
-      var label = document.createElement("label");
-      label.className = "country-option";
-      var input = document.createElement("input");
-      input.type = "checkbox";
-      input.value = key;
-      input.checked = state.countries.has(key);
-      input.dataset.country = key;
-      var name = document.createElement("span");
-      name.textContent = countries[key].label;
-      var count = document.createElement("span");
-      count.className = "country-option-count";
-      count.textContent = countries[key].count;
-      label.appendChild(input);
-      label.appendChild(name);
-      label.appendChild(count);
-      fragment.appendChild(label);
-    });
-    el.countryOptions.replaceChildren(fragment);
-    if (!state.countries.size) {
-      el.countrySummary.textContent = "Alle Länder";
-    } else if (state.countries.size === 1) {
-      var selectedKey = Array.from(state.countries)[0];
-      el.countrySummary.textContent = countries[selectedKey] ? countries[selectedKey].label : "1 Land";
-    } else {
-      el.countrySummary.textContent = state.countries.size + " Länder";
-    }
-  }
-
-  function renderDeadlineStrip() {
-    // Der Streifen ist eine Arbeitsliste für bereits übernommene, aktive
-    // Einträge. Recherchevorschläge und Archiviertes bleiben bewusst draussen.
-    if (state.pool !== "aktiv") { el.deadlineStrip.hidden = true; return; }
-    var now = SO.todayStart();
-    var upcoming = store.list().filter(function (e) {
-      if (e.archived || e.is_suggestion || !e.deadline) return false;
-      if (!passesFilter(e)) return false;
-      if (!SO.showUrgency(e)) return false; // zugesagt/abgesagt tauchen hier nie auf
-      return SO.parseDate(e.deadline) >= now;
-    }).sort(function (a, b) { return SO.parseDate(a.deadline) - SO.parseDate(b.deadline); }).slice(0, 3);
-
-    if (!upcoming.length) { el.deadlineStrip.hidden = true; return; }
-    el.deadlineStrip.hidden = false;
-    // Kompakte VERTIKALE Liste: je eine volle Zeile „Datum · Name". Punkt zeigt
-    // Dringlichkeit (amber = diesen Monat, sonst Tinte). Name wird nicht gekürzt.
-    el.deadlineTags.innerHTML = upcoming.map(function (e) {
-      var ds = SO.deadlineState(e);
-      var urg = ds === "thismonth" ? "urgent-amber" : "urgent-normal";
-      return '<button class="deadline-row ' + urg + '" data-id="' + esc(e.id) + '">' +
-        '<span class="dl-dot" aria-hidden="true"></span>' +
-        '<span class="dl-date">' + esc(SO.fmtDate(e.deadline)) + "</span>" +
-        '<span class="dl-name">' + esc(e.name) + "</span></button>";
+  // ============================================================================
+  //  Liste
+  // ============================================================================
+  function rows(l) {
+    return '<div class="lh" aria-hidden="true"><span>Frist</span><span>Markt</span><span>Termin</span><span>Status</span></div>' + l.map(function (e) {
+      var n = days(e.deadline), s = status(e);
+      return '<button class="row s-' + s + " " + level(e) + '" data-id="' + esc(e.id) + '"><span class="fr"><b>' + esc(n !== null ? fmt(e.deadline, false) : due(e)) + "</b>" + (s === "offen" && n !== null ? "<span>" + warn(e) + inDays(n) + "</span>" : n !== null && n < 0 ? "vorbei" : "") + '</span><span class="nm"><strong>' + esc(e.name) + "</strong>" + kind(e, 15) + esc(place(e)) + '</span><span class="meta"><span class="dt">' + esc(dates(e) || "Termin offen") + "</span>" + stat(e) + "</span></button>";
     }).join("");
   }
 
   // ============================================================================
-  //  Monatskalender
+  //  Kalender: ein Monat als Fahrplan. Oben die Fristen, darunter eine Zeile je Markt, eine Spalte je Tag.
   // ============================================================================
-  function addDays(date, amount) {
-    var next = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    next.setDate(next.getDate() + amount);
-    return next;
+  function calendar() {
+    var m = S.month, end = new Date(m.getFullYear(), m.getMonth() + 1, 0), es = data().filter(function (e) { return inPool(e, "aktiv") && pass(e) && (!S.planned || pd(e.visit_start)); });
+    function hit(s, t) { var x = pd(s), y = pd(t) || x; return x && x <= end && y >= m; }
+    var ev = es.filter(function (e) { return hit(e.event_start, e.event_end); }), vi = es.filter(function (e) { return hit(e.visit_start, e.visit_end); }), dl = es.filter(function (e) { return hit(e.deadline, e.deadline); });
+    var un = es.filter(function (e) { return !pd(e.event_start) && !pd(e.visit_start); }).length, open = dl.filter(function (e) { return status(e) === "offen"; }).length;
+    $(".calhead").innerHTML = "<h1>" + MON[m.getMonth()] + " <span>" + m.getFullYear() + '</span></h1><p class="calsum">' + many(ev.length, "Termin", "Termine") + ", " + many(open, "Frist", "Fristen") + ", " + vi.length + " geplant</p>" +
+      '<div class="calnav"><button class="btn sq" data-m="-1" aria-label="Vorheriger Monat">' + icon("left") + '</button><button class="btn" data-m="0">Heute</button><button class="btn sq" data-m="1" aria-label="Nächster Monat">' + icon("right") + '</button><button class="btn plan" data-plan aria-pressed="' + S.planned + '">Nur geplante</button></div>';
+    $(".calbody").innerHTML = strip(m, end, ev.concat(vi.filter(function (e) { return ev.indexOf(e) < 0; })), dl) + (un ? '<p class="undated">' + many(un, "Eintrag hat", "Einträge haben") + " noch keinen genauen Termin.</p>" : "");
   }
-
-  function isoLocal(date) {
-    var y = date.getFullYear();
-    var m = String(date.getMonth() + 1).padStart(2, "0");
-    var d = String(date.getDate()).padStart(2, "0");
-    return y + "-" + m + "-" + d;
-  }
-
-  function daysBetween(a, b) {
-    var utcA = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
-    var utcB = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
-    return Math.round((utcB - utcA) / 86400000);
-  }
-
-  function validRange(startIso, endIso) {
-    var start = SO.parseDate(startIso);
-    if (!start) return null;
-    var end = SO.parseDate(endIso) || start;
-    if (end < start) end = start;
-    return { start: start, end: end };
-  }
-
-  function clampDate(date, min, max) {
-    if (date < min) return min;
-    if (date > max) return max;
-    return date;
-  }
-
-  function calendarRecords(entries, gridStart, gridEnd) {
-    var records = [];
-    entries.forEach(function (entry) {
-      var eventRange = validRange(entry.event_start, entry.event_end);
-      var visitRange = validRange(entry.visit_start, entry.visit_end);
-      if (eventRange && eventRange.start <= gridEnd && eventRange.end >= gridStart) {
-        records.push({
-          type: "event", entry: entry,
-          start: clampDate(eventRange.start, gridStart, gridEnd),
-          end: clampDate(eventRange.end, gridStart, gridEnd)
-        });
-      }
-      if (visitRange && visitRange.start <= gridEnd && visitRange.end >= gridStart) {
-        records.push({
-          type: "visit", entry: entry,
-          start: clampDate(visitRange.start, gridStart, gridEnd),
-          end: clampDate(visitRange.end, gridStart, gridEnd)
-        });
-      }
-    });
-    return records;
-  }
-
-  function assignCalendarLanes(segments) {
-    segments.sort(function (a, b) {
-      if (a.type !== b.type) return a.type === "visit" ? -1 : 1;
-      if (a.startCol !== b.startCol) return a.startCol - b.startCol;
-      return b.endCol - a.endCol;
-    });
-    var laneEnds = [];
-    segments.forEach(function (segment) {
-      var lane = 0;
-      while (lane < laneEnds.length && segment.startCol <= laneEnds[lane]) lane++;
-      segment.lane = lane;
-      laneEnds[lane] = segment.endCol;
-    });
-    return laneEnds.length;
-  }
-
-  function calendarEventHtml(segment) {
-    var entry = segment.entry;
-    var cat = SO.normCat(entry);
-    var isVisit = segment.type === "visit";
-    var label = isVisit ? "Besuch · " + (entry.name || "") : (entry.name || "");
-    var place = entry.city ? " · " + entry.city : "";
-    var range = isVisit ? dateRange(entry.visit_start, entry.visit_end) : dateRange(entry.event_start, entry.event_end);
-    return '<button type="button" class="calendar-event calendar-cat-' + cat +
-      (isVisit ? " is-visit" : "") + (entry.visit_start ? " has-visit" : "") +
-      (entry.id === state.selectedId ? " is-selected" : "") +
-      '" data-id="' + esc(entry.id) + '" style="grid-column:' + segment.startCol + " / " +
-      (segment.endCol + 1) + ";grid-row:" + (segment.lane + 2) + '" title="' +
-      esc(label + place + (range ? " · " + range : "")) + '">' +
-      (isVisit ? '<span class="calendar-visit-mark" aria-hidden="true">◆</span>' : "") +
-      '<span class="calendar-event-name">' + esc(label) + "</span>" +
-      (segment.startCol === segment.endCol && entry.city ? '<span class="calendar-event-place">' + esc(entry.city) + "</span>" : "") +
-      "</button>";
-  }
-
-  function renderCalendar() {
-    if (!el.calendarGrid) return;
-    var y = state.calendarDate.getFullYear();
-    var m = state.calendarDate.getMonth();
-    var monthStart = new Date(y, m, 1);
-    var monthEnd = new Date(y, m + 1, 0);
-    var mondayOffset = (monthStart.getDay() + 6) % 7;
-    var gridStart = addDays(monthStart, -mondayOffset);
-    var weekCount = Math.ceil((mondayOffset + monthEnd.getDate()) / 7);
-    var gridEnd = addDays(gridStart, weekCount * 7 - 1);
-    var todayIso = isoLocal(new Date());
-
-    var entries = store.list().filter(function (entry) {
-      if (!entryInPool(entry, "aktiv") || !passesFilter(entry)) return false;
-      return !state.calendarPlannedOnly || !!entry.visit_start;
-    });
-    var records = calendarRecords(entries, gridStart, gridEnd);
-    var plannedIds = Object.create(null);
-    var monthEventIds = Object.create(null);
-    records.forEach(function (record) {
-      if (record.type === "event") monthEventIds[record.entry.id] = true;
-      if (record.type === "visit") plannedIds[record.entry.id] = true;
-    });
-    var plannedCount = Object.keys(plannedIds).length;
-
-    el.calendarTitle.textContent = monthStart.toLocaleDateString("de-CH", { month: "long", year: "numeric" });
-    el.calendarRangeSummary.textContent = Object.keys(monthEventIds).length +
-      (Object.keys(monthEventIds).length === 1 ? " Termin" : " Termine") + " · " +
-      plannedCount + " geplant";
-    el.calendarPlannedOnly.classList.toggle("is-on", state.calendarPlannedOnly);
-    el.calendarPlannedOnly.setAttribute("aria-pressed", state.calendarPlannedOnly ? "true" : "false");
-
-    var weeksHtml = "";
-    for (var week = 0; week < weekCount; week++) {
-      var weekStart = addDays(gridStart, week * 7);
-      var weekEnd = addDays(weekStart, 6);
-      var segments = [];
-      records.forEach(function (record) {
-        if (record.start > weekEnd || record.end < weekStart) return;
-        var segmentStart = record.start < weekStart ? weekStart : record.start;
-        var segmentEnd = record.end > weekEnd ? weekEnd : record.end;
-        segments.push({
-          type: record.type, entry: record.entry,
-          startCol: daysBetween(weekStart, segmentStart) + 1,
-          endCol: daysBetween(weekStart, segmentEnd) + 1
-        });
-      });
-      var lanes = assignCalendarLanes(segments);
-      var daysHtml = "";
-      for (var col = 0; col < 7; col++) {
-        var day = addDays(weekStart, col);
-        var dayIso = isoLocal(day);
-        var other = day.getMonth() !== m ? " is-other-month" : "";
-        var today = dayIso === todayIso ? " is-today" : "";
-        var numberText = day.getDate() === 1 || other ?
-          day.toLocaleDateString("de-CH", { day: "numeric", month: "short" }) : String(day.getDate());
-        daysHtml += '<div class="calendar-day-bg' + other + today + '" style="grid-column:' + (col + 1) +
-          '" aria-hidden="true"></div><time class="calendar-day-number' + other + today +
-          '" datetime="' + dayIso + '" style="grid-column:' + (col + 1) + '">' + esc(numberText) + "</time>";
-      }
-      weeksHtml += '<div class="calendar-week" style="--calendar-lanes:' + Math.max(lanes, 1) + '">' +
-        daysHtml + segments.map(calendarEventHtml).join("") + "</div>";
+  function strip(m, end, es, dl) {
+    var N = end.getDate(), big = wide(), head = "", bg = "", i;
+    function first(e) { return Math.min.apply(0, [e.visit_start, e.event_start].map(pd).filter(function (x) { return x && x <= end; }).map(function (x) { return Math.max(0, diff(m, x)); })); }
+    es.sort(function (a, b) { return first(a) - first(b) || L(a.name, b.name); });
+    for (i = 0; i < N; i++) {
+      var d = add(m, i), now = iso(d) === iso(TODAY);
+      head += '<span class="' + (d.getDay() === 1 ? "mo" : "") + (now ? " now" : "") + '"><i>' + ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"][d.getDay()] + "</i>" + (i + 1) + "</span>";
+      if (d.getDay() % 6 === 0 || now) bg += '<i class="' + (now ? "now" : "we") + '" style="grid-column:' + (i + 1) + '"></i>';
     }
-    el.calendarGrid.innerHTML = weeksHtml;
-
-    var undated = entries.filter(function (entry) {
-      return !SO.parseDate(entry.event_start) && !SO.parseDate(entry.visit_start);
-    }).length;
-    el.calendarUndated.textContent = undated ? undated +
-      (undated === 1 ? " Eintrag hat noch keinen exakten Termin." : " Einträge haben noch keinen exakten Termin.") : "";
-    el.calendarUndated.hidden = undated === 0;
-  }
-
-  function iconPin() {
-    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>';
-  }
-  function iconCal() {
-    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2v2H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2H7zM5 9h14v10H5V9z"/></svg>';
+    // Fristen in Spuren: jede Beschriftung braucht K Tage Platz und klappt am Monatsende nach links
+    var K = big ? 6 : 17, lanes = [], due = dl.sort(byDue).map(function (e) {
+      var c = diff(m, pd(e.deadline)), flip = c + K > N, a = flip ? c - K + 1 : c, b = a + K - 1, l = 0, s = status(e), day = fmt(e.deadline, false);
+      while (lanes[l] && lanes[l].some(function (x) { return x[0] <= b && x[1] >= a; })) l++; (lanes[l] = lanes[l] || []).push([a, b]);
+      return '<button class="dl ' + level(e) + (flip ? " flip" : "") + (s === "offen" ? "" : " gone") + '" data-id="' + esc(e.id) + '" style="--k:' + K + ";grid-column:" + (a + 1) + "/" + (b + 2) + ";grid-row:" + (l + 1) + '" aria-label="' + esc("Frist " + day + ": " + e.name + ", " + ST[s]) + '" title="' + esc("Frist " + day + ", " + ST[s]) + '"><i></i><span>' + (big ? "" : pd(e.deadline).getDate() + ". ") + esc(e.name) + "</span></button>";
+    });
+    function piece(a, b, k, txt) {
+      var x = pd(a), y = pd(b) || x; if (!x || x > end || y < m) return ""; var c1 = Math.max(0, diff(m, x)), c2 = Math.max(c1, Math.min(N - 1, diff(m, y))), w = c2 - c1 + 1;
+      return '<span class="b ' + k + (x < m ? " from" : "") + (y > end ? " to" : "") + '" style="grid-column:' + (c1 + 1) + "/" + (c2 + 2) + '">' + (txt && w >= (big ? txt.length * 0.2 + 0.5 : txt.length * 0.72 + 1) ? txt : "") + "</span>";
+    }
+    return '<div class="strip" style="--n:' + N + '"><div class="sh" aria-hidden="true"><span class="sn"></span><div class="sd">' + head + '</div></div><div class="sf"><span class="sn">Bewerben bis</span><div class="sd">' + (due.join("") || "<p>Keine Frist in diesem Monat.</p>") + "</div></div>" +
+      es.map(function (e) {
+        var s = status(e), ev = piece(e.event_start, e.event_end, "event", { zugesagt: "zugesagt", warteliste: "Warteliste", beworben: "beworben", wartet: "beworben" }[s]), vi = piece(e.visit_start, e.visit_end, "visit", "vor Ort");
+        return '<button class="sr s-' + s + (ev && vi ? " two-b" : "") + '" data-id="' + esc(e.id) + '" title="' + esc(e.name + ", " + place(e)) + '"><span class="sn"><strong>' + esc(e.name) + "</strong>" + esc(e.city) + "<em>" + esc((e.city && dates(e) ? ", " : "") + dates(e)) + '</em></span><span class="sd">' + bg + ev + vi + "</span></button>";
+      }).join("") + (es.length ? "" : '<p class="empty">Kein Termin in diesem Monat.</p>') + '</div><p class="key"><span><i class="fl"></i>Frist</span><span><i class="b event open"></i>noch bewerben</span><span><i class="b event"></i>beworben oder Warteliste</span><span><i class="b event yes"></i>zugesagt</span><span><i class="b visit"></i>vor Ort</span><span><i class="b event off"></i>verpasst oder abgesagt</span></p>';
   }
 
   // ============================================================================
-  //  Detail-Panel
+  //  Blätter, kurze Meldungen, Ändern
   // ============================================================================
-  function openDetail(id) {
-    var e = store.getById(id);
-    if (!e) return;
-    state.detailId = id;
-    setSelected(id);
-    el.detailKicker.textContent = (e.is_suggestion ? "Zu kuratieren · " : "") + SO.CAT_LABEL[SO.normCat(e)];
-    el.detailBody.innerHTML = detailHtml(e);
-    openSheet("detail");
-    if (!store.isDemo()) loadAttachments(id);
+  function open(n, line) {
+    var el = $("#" + n), modal = n === "form" || !wide(), a = document.activeElement, was = S.sheet;
+    if (!S.sheet) S.back = { el: a, id: a && a.dataset ? a.dataset.id : null };
+    $$(".sheet").forEach(function (s) { stay(s); if (s !== el) s.hidden = true; }); stay($("#scrim"));
+    S.sheet = n; el.hidden = false; if (n === "detail") el.scrollTop = 0; el.setAttribute("aria-modal", modal); $("#scrim").hidden = !modal; $("#app").inert = modal; $("#app").classList.toggle("beside", n === "detail" && !modal);
+    var c = $(".close", el); if (c) c.focus({ preventScroll: true }); if (S.view !== "cal") map.size();
+    if (was) { if (was !== n) move($(".sbody", el), [{ opacity: 0.2 }, { opacity: 1 }], 160); return; }
+    if (wide()) { if (!modal) become(line, el); move(el, from(24, 0), 200); } else move(el, [{ transform: "translateY(100%)" }, { transform: "none" }], 280);
+    if (modal) move($("#scrim"), [{ opacity: 0 }, { opacity: 1 }], 200);
   }
-
-  function detailHtml(e) {
-    var place = [e.city, e.country].filter(Boolean).join(", ");
-    var d = deadlineBadge(e);
-    var gmaps = "https://maps.google.com/?q=" + encodeURIComponent(e.lat + "," + e.lng);
-    var amaps = "https://maps.apple.com/?ll=" + encodeURIComponent(e.lat + "," + e.lng) + "&q=" + encodeURIComponent(e.name || "Ort");
-
-    var cat = SO.normCat(e);
-    var html = "";
-    html += '<h2 class="detail-title">' + esc(e.name) + "</h2>";
-    html += '<div class="detail-chips">' +
-      '<span class="cat-tag cat-' + cat + '">' + esc(SO.CAT_LABEL[cat]) + "</span>" +
-      (e.is_suggestion ? '<span class="suggestion-badge">Vorschlag</span>' : "") +
-      statusBadgeHtml(e) +
-      '<span class="badge badge-deadline ' + d.cls + '">Frist: ' + esc(d.text) + "</span>" +
-      "</div>";
-
-    // Status-Umschalter
-    var curStatus = SO.normStatus(e);
-    html += '<div class="detail-section"><h3>Status ändern</h3><div class="status-switch">' +
-      SO.STATUSES.map(function (s) {
-        var on = curStatus === s ? " is-on" : "";
-        return '<button data-act="status" data-status="' + s + '" class="status-' + s + on + '">' + esc(SO.STATUS_LABEL[s]) + "</button>";
-      }).join("") + "</div></div>";
-
-    // Termin + Frist
-    var termin = e.dates_text || dateRange(e.event_start, e.event_end);
-    html += '<div class="detail-section"><h3>Termin &amp; Frist</h3><div class="kv">';
-    if (termin) html += kv("Termin", esc(termin));
-    if (e.deadline) html += kv("Deadline", esc(SO.fmtDate(e.deadline)));
-    if (e.deadline_text) html += kv("Frist-Notiz", esc(e.deadline_text));
-    if (!termin && !e.deadline && !e.deadline_text) html += '<div class="kv-row"><span class="v">Keine Termine hinterlegt.</span></div>';
-    html += "</div></div>";
-
-    // Gemeinsamer Reiseplan: Veranstaltungszeitraum und tatsächliche
-    // Anwesenheit bleiben getrennt. Bei einem neuen Plan sind die bekannten
-    // Eventdaten bereits eingesetzt und können vor dem Speichern angepasst werden.
-    var visitStart = e.visit_start || e.event_start || "";
-    var visitEnd = e.visit_end || e.visit_start || e.event_end || e.event_start || "";
-    html += '<div class="detail-section visit-planner' + (e.visit_start ? " is-planned" : "") + '">' +
-      '<div class="detail-section-head"><h3>Besuch planen</h3>' +
-      (e.visit_start ? '<span>Im Kalender markiert</span>' : '<span>Noch nicht geplant</span>') + "</div>" +
-      '<p class="visit-planner-hint">Wann seid ihr tatsächlich vor Ort?</p>' +
-      '<div class="visit-date-grid"><label>Von<input id="visitStart" type="date" value="' + esc(visitStart) + '"></label>' +
-      '<label>Bis<input id="visitEnd" type="date" value="' + esc(visitEnd) + '"></label></div>' +
-      '<div class="visit-actions"><button type="button" class="btn btn-primary btn-sm" data-act="save-visit">Besuch speichern</button>' +
-      (e.visit_start ? '<button type="button" class="btn btn-ghost btn-sm" data-act="clear-visit">Plan entfernen</button>' : "") +
-      "</div></div>";
-
-    // Ort
-    html += '<div class="detail-section"><h3>Ort</h3><div class="kv">';
-    if (place) html += kv("Adresse", esc(place));
-    html += kv("Koordinaten",
-      '<span style="font-family:var(--font-mono);font-size:13px">' + esc(Number(e.lat).toFixed(4)) + ", " + esc(Number(e.lng).toFixed(4)) + "</span>" +
-      '<button type="button" class="linkbtn" data-act="editpos">Position ändern</button>');
-    html += "</div>";
-    html += '<div class="map-links" style="margin-top:10px">' +
-      '<a class="btn btn-soft btn-sm" href="' + esc(gmaps) + '" target="_blank" rel="noopener">In Google Maps öffnen</a>' +
-      '<a class="btn btn-soft btn-sm" href="' + esc(amaps) + '" target="_blank" rel="noopener">In Apple Maps öffnen</a>' +
-      "</div></div>";
-
-    // Weitere Infos
-    var safeLink = safeUrl(e.link);
-    var hasMore = e.link || e.contact || e.cost || e.source;
-    if (hasMore) {
-      html += '<div class="detail-section"><h3>Infos</h3><div class="kv">';
-      if (safeLink) {
-        html += kv("Link", '<a href="' + esc(safeLink) + '" target="_blank" rel="noopener">' + esc(shortUrl(safeLink)) + "</a>");
-      } else if (e.link) {
-        // Unsicherer/ungültiger Link: als reiner Text, ohne anklickbaren href.
-        html += kv("Link", esc(e.link));
-      }
-      if (e.contact) html += kv("Kontakt", esc(e.contact));
-      if (e.cost) html += kv("Kosten", esc(e.cost));
-      if (e.source) html += kv("Quelle", sourceHtml(e.source));
-      html += "</div></div>";
+  // Blatt wegnehmen, ohne nach Ungespeichertem zu fragen
+  function hide(ms) {
+    if (!S.sheet) return; var el = $("#" + S.sheet), b = S.back, scrim = $("#scrim"), id = S.sheet === "detail" && !scrim.hidden ? null : S.sheet === "detail" && S.sel; S.sheet = null; $("#app").classList.remove("beside");
+    // Neben der Liste geht der Eintrag zurück in seine Zeile, sonst gleitet das Blatt weg.
+    var home = id && $$('main [data-id="' + CSS.escape(id) + '"]').find(function (n) { return n.offsetWidth && !n.classList.contains("pin") && !n.classList.contains("btn"); });
+    if (home) become(lineOf(home), el, true);
+    leave(el, wide() ? from(24, 0).reverse() : [{ transform: el.style.transform || "none" }, { transform: "translateY(100%)" }], ms); el.style.transform = ""; if (!scrim.hidden) leave(scrim, [{ opacity: scrim.style.opacity || 1 }, { opacity: 0 }], ms); scrim.style.opacity = ""; S.sel = null; S.dirty = false;
+    $("#scrim").hidden = true; $("#app").inert = false; $("#app").classList.remove("beside"); mark(); map.size(); S.back = null; if (!b) return;
+    // Die Ansicht wurde vielleicht neu gezeichnet: dann bekommt derselbe Eintrag den Fokus zurück.
+    var t = b.el && b.el.isConnected && b.el !== document.body ? b.el : b.id && $$('main [data-id="' + CSS.escape(b.id) + '"]').find(function (x) { return x.offsetWidth; }); if (t) t.focus({ preventScroll: true });
+  }
+  function close(ms) {
+    if (S.sheet === "form" && S.dirty) return toast("Noch nicht gespeichert.", { label: "Eingaben verwerfen", run: function () { hide(); } });
+    hide(ms);
+  }
+  // Handy: das Blatt am Kopf fassen, oder irgendwo, wenn es ganz oben steht. Es folgt dem Finger, hat Schwung und lässt sich
+  // auch mitten in der Bewegung wieder fassen. Beim Loslassen zählt, wohin es mit dem Schwung käme.
+  function pull(el) {
+    var y0 = 0, x0 = 0, base = 0, dy = 0, on = 0, marks = [], scrim = $("#scrim"); // on: 0 nichts, 1 vielleicht, 2 zieht
+    function p(ev) { return ev.touches[0]; }
+    function put(y) { dy = Math.max(0, y); el.style.transform = "translateY(" + dy + "px)"; scrim.style.opacity = Math.max(0, 1 - dy / el.offsetHeight).toFixed(3); }
+    el.addEventListener("touchstart", function (ev) {
+      on = 0; if (wide() || ev.touches.length > 1) return; y0 = p(ev).clientY; x0 = p(ev).clientX; marks = []; base = 0;
+      var m = /^matrix\((.+)\)$/.exec(getComputedStyle(el).transform), y = m ? +m[1].split(",")[5] : 0;
+      if (y > 1) { el.getAnimations().concat(scrim.getAnimations()).forEach(function (a) { a.cancel(); }); base = y; put(y); on = 2; return; } // im Flug gefasst
+      if (ev.target.closest("input,textarea,select") || el.scrollTop > 0 && !ev.target.closest(".shead")) return; on = 1; dy = 0;
+    }, { passive: true });
+    el.addEventListener("touchmove", function (ev) {
+      if (!on) return; var y = p(ev).clientY - y0, x = p(ev).clientX - x0; if (on === 1) { if (Math.abs(y) < 6 && Math.abs(x) < 6) return; if (y <= Math.abs(x)) { on = 0; return; } on = 2; }
+      if (ev.cancelable) ev.preventDefault(); put(base + y); var t = performance.now(); marks.push([t, dy]); while (marks.length > 2 && t - marks[0][0] > 90) marks.shift();
+    }, { passive: false });
+    function end(ev) {
+      if (on !== 2) return; on = 0; var a = marks[0], z = marks[marks.length - 1], t = a ? z[0] - a[0] : 0, v = t >= 10 && performance.now() - z[0] < 60 ? (z[1] - a[1]) / t : 0; // Pixel je Millisekunde
+      // Nur angetippt oder wieder nach oben geschoben: es geht weiter auf.
+      if (ev.type === "touchend" && a && (v > 0.2 || v > -0.2 && dy > base) && dy + v * 160 > 140) close(Math.round(Math.max(150, Math.min(300, (el.offsetHeight - dy) / Math.max(v, 2)))));
+      if (!S.sheet || !el.style.transform) return; var o = scrim.style.opacity; el.style.transform = ""; scrim.style.opacity = "";
+      move(el, [{ transform: "translateY(" + dy + "px)" }, { transform: "none" }], 300, 0, { easing: "cubic-bezier(.2,1.25,.4,1)" }); move(scrim, [{ opacity: o }, { opacity: 1 }], 200); // weich landen
     }
-
-    html += '<div class="detail-section detail-note-editor">' +
-      '<div class="detail-section-head"><h3>Notiz</h3><span>direkt bearbeitbar</span></div>' +
-      '<textarea id="quickNote" rows="5" placeholder="Eigene Einschätzung, Rückmeldung oder nächste Schritte …">' +
-      esc(e.note || "") + "</textarea>" +
-      '<div class="note-actions"><button class="btn btn-soft btn-sm" data-act="save-note">Notiz speichern</button></div>' +
-      "</div>";
-
-    // Anhänge
-    html += '<div class="detail-section"><h3>Anhänge</h3><div id="attachBox">';
-    if (store.isDemo()) {
-      html += '<div class="attach-hint">Anhänge (PDFs, Bilder) sind nur im geteilten Modus mit Supabase verfügbar.</div>';
-    } else {
-      html += '<div class="attach-list" id="attachList"><div class="attach-empty">Wird geladen…</div></div>' +
-        '<label class="attach-upload"><span class="btn btn-soft btn-sm">Datei hochladen</span>' +
-        '<input type="file" id="attachInput" accept="application/pdf,image/png,image/jpeg,image/gif,image/webp" hidden></label>';
-    }
-    html += "</div></div>";
-
-    // Aktionen
-    html += '<div class="detail-actions">' +
-      (e.is_suggestion && !e.archived ? '<button class="btn btn-primary" data-act="adopt">Übernehmen</button>' : "") +
-      '<button class="btn" data-act="edit">Bearbeiten</button>' +
-      '<button class="btn btn-soft" data-act="archive">' +
-        (e.archived ? "Wiederherstellen" : e.is_suggestion ? "Verwerfen" : "Archivieren") + "</button>" +
-      '<button class="btn btn-danger" data-act="delete">Löschen</button>' +
-      "</div>";
-
-    return html;
+    el.addEventListener("touchend", end); el.addEventListener("touchcancel", end);
+  }
+  function toast(m, act) {
+    var t = document.createElement("div"), s = document.createElement("span"); t.className = "toast"; s.textContent = m; t.appendChild(s);
+    if (act) { var b = document.createElement("button"); b.textContent = act.label; b.onclick = function () { t.remove(); act.run(); }; t.appendChild(b); }
+    $("#toasts").replaceChildren(t); move(t, from(0, 8), 160); setTimeout(function () { t.remove(); }, act ? 7000 : 4000);
+  }
+  SO.toast = toast;
+  async function trouble(x) {
+    if (!x || !x.conflict) { if (!x || !x.message) console.error(x); return toast(x && x.message || "Das ging nicht."); }
+    toast("Von der anderen Person geändert. Hier steht jetzt der neue Stand."); try { await store.refetch(); } catch (e) { /* Hinweis steht oben */ }
+  }
+  var busy = false;
+  async function work(f) { if (busy) return false; busy = true; document.body.classList.add("busy"); try { await f(); return true; } catch (x) { await trouble(x); return false; } finally { busy = false; document.body.classList.remove("busy"); } }
+  function change(id, p, msg, last) {
+    var e = get(id), old = {}; if (!e) return Promise.resolve(false); Object.keys(p).forEach(function (k) { old[k] = e[k] === undefined ? null : e[k]; });
+    return work(async function () { await store.update(id, p, e.updated_at); if (msg) toast(msg, last ? null : { label: "Rückgängig", run: function () { change(id, old, "Rückgängig gemacht.", true); } }); });
   }
 
-  function kv(k, vHtml) {
-    return '<div class="kv-row"><span class="k">' + esc(k) + '</span><span class="v">' + vHtml + "</span></div>";
+  // ============================================================================
+  //  Eintrag
+  // ============================================================================
+  function kv(k, v) { return "<dt>" + k + "</dt><dd>" + v + "</dd>"; }
+  function host(u) { try { var x = new URL(u); return x.hostname.replace(/^www\./, "") + (x.pathname !== "/" ? x.pathname : ""); } catch (e) { return u; } }
+  function out(u, t) { return '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(t || host(u)) + "</a>"; }
+  function linked(t) { var m = /https?:\/\/[^\s]+/i.exec(t || ""), u = m && safe(m[0]); return u ? esc(t.slice(0, m.index)) + out(u) + esc(t.slice(m.index + m[0].length)) : esc(t); }
+  // Mail und Telefon, auch aus einem alten Text wie «Name, name@..., +41 ...»
+  function reach(mail, phone) {
+    var m = /[^\s,;<>()]+@[^\s,;<>()]+\.[a-z]{2,}/i.exec(mail || ""), p = /\+?\d[\d\s()\/.-]{6,}\d/.exec(phone || "");
+    return (m ? '<a class="btn" href="mailto:' + esc(m[0]) + '">Mail schreiben</a>' : "") + (p ? '<a class="btn" href="tel:' + p[0].replace(/\(0\)/g, "").replace(/[^\d+]/g, "") + '">Anrufen</a>' : "");
   }
-  function dateRange(a, b) {
-    if (!a && !b) return "";
-    if (a && b && a !== b) return SO.fmtDate(a) + " – " + SO.fmtDate(b);
-    return SO.fmtDate(a || b);
+  function who(e) { return String(e.contact_name || "").trim().toLowerCase(); }
+  function mates(e) { return who(e) ? data().filter(function (x) { return x.id !== e.id && who(x) === who(e); }) : []; }
+  function person(e) {
+    var has = store.fields && (e.contact_name || e.contact_email || e.contact_phone || e.organiser), old = String(e.contact || "").trim(), h = '<section class="who"><h3>' + (store.fields ? "Kontaktperson" : "Kontakt") + "</h3>";
+    if (has) h += '<p class="pname">' + (e.contact_name ? "<b>" + esc(e.contact_name) + "</b>" : "") + esc([e.contact_role, e.organiser].filter(Boolean).join(", ")) + (e.contact_lang ? "<br>Spricht " + esc(e.contact_lang) : "") + "</p>";
+    if (old) h += (has ? '<p class="hint">Früher notiert: ' + esc(old) + "</p>" : "<p>" + esc(old) + "</p>"); if (!has && !old) h += '<p class="hint">Noch niemand eingetragen.</p>';
+    h += '<div class="acts">' + reach(has && e.contact_email || old, has && e.contact_phone || old) + '<button class="btn' + (has || old ? " quiet" : "") + '" data-a="who">' + (has || !store.fields && old ? "Ändern" : store.fields ? "Person eintragen" : "Eintragen") + "</button></div>";
+    if (has && (pd(e.last_contact) || e.contact_note)) h += '<p class="talk">' + (pd(e.last_contact) ? "<i>Zuletzt " + fmt(e.last_contact) + "</i>" : "") + esc(e.contact_note) + "</p>";
+    var also = has ? mates(e).filter(function (x) { return !x.archived; }) : []; if (also.length) h += '<p class="hint">Auch bei: ' + also.map(function (x) { return '<button class="link" data-id="' + esc(x.id) + '">' + esc(x.name) + "</button>"; }).join(", ") + "</p>";
+    return h + "</section>";
   }
-  function shortUrl(u) {
-    try { var x = new URL(u); return x.hostname.replace(/^www\./, "") + (x.pathname !== "/" ? x.pathname : ""); }
-    catch (e) { return u; }
+  function way(e) {
+    var l = steps(e), nx = l.find(function (x) { return x.n >= 0; }); if (!l.length) return '<p class="hint">Noch keine Daten eingetragen.</p>';
+    return '<ol class="way">' + l.map(function (x) { return '<li class="' + (x.n < 0 ? "gone" : x === nx ? "cur" : "") + '"><span>' + x.label + "</span><b>" + fmt(x.date) + "</b><i>" + (x.n < 0 ? "vorbei" : inDays(x.n)) + "</i></li>"; }).join("") + "</ol>";
   }
-
-  function sourceHtml(value) {
-    var text = String(value || "").trim();
-    var match = text.match(/https?:\/\/[^\s]+/i);
-    if (!match) return esc(text);
-    var href = safeUrl(match[0]);
-    if (!href) return esc(text);
-    var start = match.index || 0;
-    var end = start + match[0].length;
-    return esc(text.slice(0, start)) + '<a href="' + esc(href) +
-      '" target="_blank" rel="noopener">' + esc(shortUrl(href)) + "</a>" + esc(text.slice(end));
-  }
-
-  function refreshDetailIfOpen() {
-    if (state.detailId && el.detail.classList.contains("is-open")) {
-      var e = store.getById(state.detailId);
-      if (!e) { closeSheet("detail"); return; }
-      el.detailBody.innerHTML = detailHtml(e);
-      if (!store.isDemo()) loadAttachments(state.detailId);
-    }
+  // Kalenderdatei: jeder Termin ein ganzer Tag, bei der Bewerbungsfrist eine Erinnerung sieben Tage vorher
+  function ics(e) {
+    function T(s) { return String(s).replace(/([\\,;])/g, "\\$1").replace(/\r?\n/g, "\\n"); } function D(s) { return s.replace(/-/g, ""); }
+    // Zeilen höchstens 75 Bytes, so verlangt es das Format
+    function fold(s) { var o = "", n = 0; Array.from(s).forEach(function (c) { var b = new TextEncoder().encode(c).length; if (n + b > 73) { o += "\r\n "; n = 1; } o += c; n += b; }); return o; }
+    var l = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Windrose//DE"], stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
+    function ev(k, t, a, b, al) { l.push("BEGIN:VEVENT", "UID:" + e.id + "-" + k + "@windrose", "DTSTAMP:" + stamp, "DTSTART;VALUE=DATE:" + D(a), "DTEND;VALUE=DATE:" + D(iso(add(pd(b), 1))), "SUMMARY:" + T(t + ": " + e.name), "LOCATION:" + T(place(e))); if (al) l.push("BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:" + T(t + ": " + e.name), "TRIGGER:-P7D", "END:VALARM"); l.push("END:VEVENT"); }
+    steps(e).forEach(function (x) { if (x.k === "event_start") ev("markt", "Markt", e.event_start, pd(e.event_end) ? e.event_end : e.event_start); else ev(x.k, x.label, x.date, x.date, x.k === "deadline"); });
+    if (pd(e.visit_start)) ev("vorort", "Vor Ort", e.visit_start, pd(e.visit_end) ? e.visit_end : e.visit_start); l.push("END:VCALENDAR", ""); return l.map(fold).join("\r\n");
   }
 
   // ---------- Anhänge ----------
-  var attachReqToken = 0;
-  async function loadAttachments(id) {
-    var box = $("attachList");
-    if (!box) return;
-    var myToken = ++attachReqToken; // beim Wechsel des Detaileintrags entwerten
-    try {
-      var atts = await store.listAttachments(id);
-      if (myToken !== attachReqToken) return; // ein neuerer Ladevorgang läuft
-      detailAtts = {};
-      if (!atts.length) { box.innerHTML = '<div class="attach-empty">Noch keine Anhänge.</div>'; return; }
-      box.innerHTML = atts.map(function (a) {
-        detailAtts[a.id] = a;
-        return '<div class="attach-item"><span class="af-name">' + esc(a.filename || a.path) + "</span>" +
-          '<button class="icon-btn" data-act="att-open" data-id="' + esc(a.id) + '" title="Öffnen" style="width:32px;height:32px">' +
-          '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M14 3v2h3.6l-9.3 9.3 1.4 1.4L19 6.4V10h2V3h-7zM5 5h5V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5h-2v5H5V5z"/></svg></button>' +
-          '<button class="icon-btn" data-act="att-del" data-id="' + esc(a.id) + '" title="Löschen" style="width:32px;height:32px">' +
-          '<svg viewBox="0 0 24 24" width="16" height="16"><path d="M7 4V2h10v2h5v2H2V4h5zM5 7h14l-1 14H6L5 7zm4 3v8h2v-8H9zm4 0v8h2v-8h-2z"/></svg></button></div>';
-      }).join("");
-    } catch (e) {
-      if (myToken !== attachReqToken) return;
-      box.innerHTML = '<div class="attach-empty">' + esc(e.message || "Anhänge konnten nicht geladen werden.") + "</div>";
-    }
+  var files = { id: null, list: null, error: "", at: 0 }, fileSeq = 0;
+  async function loadFiles(id) {
+    var my = ++fileSeq; if (files.id !== id) files = { id: id, list: null, error: "", at: 0 };
+    try { var l = await store.files(id); if (my !== fileSeq) return; files = { id: id, list: l, error: "", at: Date.now() }; } catch (x) { if (my !== fileSeq) return; files.error = x.message; }
+    var b = $("#files"); if (b && S.sel === id) b.innerHTML = fileList();
+  }
+  function fileList() {
+    if (files.error) return '<p class="hint">' + esc(files.error) + "</p>"; if (!files.list) return '<p class="hint">Wird geladen</p>'; if (!files.list.length) return '<p class="hint">Noch keine Anhänge.</p>';
+    return files.list.map(function (f) { return '<div class="att">' + (safe(f.url) || /^blob:/.test(f.url) ? '<a href="' + esc(f.url) + '" target="_blank" rel="noopener">' + esc(f.filename) + "</a>" : "<span>" + esc(f.filename) + "</span>") + '<button class="link" data-a="rmfile" data-f="' + esc(f.id) + '" aria-label="' + esc(f.filename) + ' löschen">Löschen</button></div>'; }).join("");
+  }
+  function upload(f) {
+    var id = S.sel; if (!f || !id) return Promise.resolve();
+    if (!/^(application\/pdf|image\/(png|jpeg|gif|webp))$/.test(f.type)) { toast("Nur PDF und Bilder (PNG, JPG, GIF, WebP)."); return Promise.resolve(); }
+    if (f.size > 10 * 1024 * 1024) { toast("Die Datei ist grösser als 10 MB."); return Promise.resolve(); }
+    toast("Wird hochgeladen"); return work(async function () { await store.addFile(id, f); toast("Datei angehängt."); await loadFiles(id); });
+  }
+
+  function detail(id, keep, line) {
+    var e = get(id); if (!e) return; S.sel = id;
+    var box = $("#detail"), n = days(e.deadline), s = status(e), raw = SO.normStatus(e), t = dates(e), l = safe(e.link), w = safe(e.website), c = SO.costs(e), track = ["offen", "beworben", "wartet"], res = results(), cur = res.indexOf(raw) >= 0 ? 3 : track.indexOf(raw), top = box.scrollTop;
+    // Angefangene Eingaben und der Fokus bleiben, wenn die andere Person gerade etwas ändert.
+    var typed = {}, act = keep && box.contains(document.activeElement) ? document.activeElement : null, hold = act && (act.id ? "#" + act.id : act.dataset.st ? '[data-st="' + act.dataset.st + '"]' : act.dataset.a ? '[data-a="' + act.dataset.a + '"]' : "");
+    if (keep) ["note", "v1", "v2"].forEach(function (k) { var i = $("#" + k); if (i && i.value !== i.defaultValue) typed[k] = i.value; });
+    var next = { offen: "Als Nächstes: bewerben", beworben: "Als Nächstes: auf Antwort warten", wartet: "Als Nächstes: Antwort eintragen", warteliste: "Als Nächstes: nachfragen, ob ein Platz frei wird", zugesagt: "Ihr seid dabei", abgesagt: "Dieses Mal nicht" }[raw];
+    var nx = s === "offen" || s === "verpasst" || s === "abgesagt" ? null : steps(e).find(function (x) { return x.k !== "deadline" && x.n >= 0; }), q = hasPos(e) ? encodeURIComponent(e.lat + "," + e.lng) : "";
+    // Die Linie zeigt, wie weit es ist: nach der Bewerbung läuft sie bis zum nächsten Schritt.
+    var p1 = cur > 0 ? 1 : 0, was = keep && box.of === id ? box.raw : raw, p0 = keep ? box.p : p1; box.of = id; box.raw = raw; box.p = p1;
+    box.innerHTML = '<div class="shead"><span>' + kind(e, 16) + CATS[SO.normCat(e)] + (e.is_suggestion ? ", Vorschlag" : "") + (e.archived ? ", im Archiv" : "") + '</span><button class="btn sq close" data-close aria-label="Schliessen">' + icon("x") + "</button></div>" +
+      '<div class="sbody"><h2>' + esc(e.name) + '</h2><p class="where">' + esc([place(e), t].filter(Boolean).join(", ")) + "</p>" +
+      '<div class="duebox s-' + s + " " + level(e) + (s === "verpasst" ? " late" : "") + '">' + (nx ? '<span class="k">' + nx.label + "</span><strong>" + fmt(nx.date) + "</strong><em>" + inDays(nx.n) + "</em>" : '<span class="k">Bewerben bis</span><strong>' + esc(due(e)) + "</strong>") + (!nx && n !== null ? "<em>" + (s === "verpasst" ? warn() : warn(e)) + (s === "offen" || n >= 0 ? inDays(n) : "Frist vorbei, " + ST[s].toLowerCase()) + "</em>" : "") + (!nx && n !== null && e.deadline_text ? "<em>" + esc(plain(e.deadline_text)) + "</em>" : "") + "</div>" +
+      (l || w ? '<div class="two links">' + (l ? '<a class="btn main" href="' + esc(l) + '" target="_blank" rel="noopener">' + (store.fields ? "Anmeldeformular" : "Zur Anmeldung") + "</a>" : "") + (w ? '<a class="btn" href="' + esc(w) + '" target="_blank" rel="noopener">Webseite</a>' : "") + "</div>" : "") +
+      (e.is_suggestion && !e.archived ? '<div class="two"><button class="btn main" data-a="adopt">Übernehmen</button><button class="btn" data-a="archive">Verwerfen</button></div>' : "") +
+      '<section><h3>Bewerbung</h3><p class="hint' + (raw === "zugesagt" ? ' dabei">' + LOGO : '">') + next + '</p><div class="track"><i class="run" style="transform:scaleX(' + p1 + ')"></i>' + track.map(function (x, i) { return '<button data-st="' + x + '" aria-pressed="' + (raw === x) + '" class="s-' + x + (cur > i ? " past" : "") + '">' + glyph(x) + "<span>" + ST[x] + "</span></button>"; }).join("") + '</div><div class="res"><span class="k">Ergebnis</span><div class="n' + res.length + '">' + res.map(function (x) { return '<button class="btn" data-st="' + x + '" aria-pressed="' + (raw === x) + '">' + glyph(x) + ST[x] + "</button>"; }).join("") + "</div></div></section>" +
+      '<section><h3>Was ansteht</h3>' + way(e) + '<div class="acts">' + (steps(e).length || pd(e.visit_start) ? '<button class="btn" data-a="ics">In meinen Kalender</button>' : "") + '<button class="btn quiet" data-a="edit">Daten ändern</button></div></section>' + person(e) +
+      '<section class="visit"><h3>Besuch planen</h3><p class="hint">' + (e.visit_start ? "Im Kalender markiert." : "Wann seid ihr vor Ort?") + '</p><div class="two"><label>Von<input type="date" id="v1" value="' + esc(e.visit_start || e.event_start) + '"></label><label>Bis<input type="date" id="v2" value="' + esc(e.visit_end || e.visit_start || e.event_end || e.event_start) + '"></label></div><div class="acts"><button class="btn" data-a="visit">Besuch speichern</button>' + (e.visit_start ? '<button class="btn quiet" data-a="novisit">Plan entfernen</button>' : "") + "</div></section>" +
+      "<section><h3>Kosten</h3>" + (c.length ? '<table class="costs">' + c.map(function (x) { return "<tr><td>" + esc(x[0]) + "</td><td>" + esc(money(x[1], curOf(e))) + "</td></tr>"; }).join("") + "<tr><th>Zusammen</th><th>" + esc(money(sum(c), curOf(e))) + "</th></tr></table>" : "") + (e.cost ? '<p class="hint">' + (c.length ? "Früher notiert: " : "") + esc(e.cost) + "</p>" : c.length ? "" : '<p class="hint">Noch nichts eingetragen.</p>') + '<div class="acts"><button class="btn" data-a="cost">' + (c.length || !store.fields && e.cost ? "Kosten ändern" : store.fields ? "Kosten aufteilen" : "Kosten eintragen") + "</button></div></section>" +
+      '<section><h3>Notiz</h3><textarea id="note" rows="4" aria-label="Notiz" placeholder="Einschätzung, Rückmeldung, nächste Schritte">' + esc(e.note) + '</textarea><div class="acts"><button class="btn" data-a="note">Notiz speichern</button></div></section>' +
+      "<section><h3>Angaben</h3><dl>" + (t ? kv("Termin", esc(t)) : "") + (place(e) ? kv("Ort", esc(place(e))) : "") + kv("Koordinaten", (hasPos(e) ? Number(e.lat).toFixed(4) + ", " + Number(e.lng).toFixed(4) : "fehlen") + ' <button class="link" data-a="pos">Position ändern</button>') + (e.link && !l ? kv("Link", esc(e.link)) : "") + (e.source ? kv("Quelle", linked(e.source)) : "") + "</dl>" +
+      (q ? '<div class="acts"><a class="btn" href="https://maps.google.com/?q=' + q + '" target="_blank" rel="noopener">Google Maps</a><a class="btn" href="https://maps.apple.com/?ll=' + q + "&amp;q=" + encodeURIComponent(e.name || "Ort") + '" target="_blank" rel="noopener">Apple Maps</a></div>' : "") + "</section>" +
+      '<section><h3>Anhänge</h3><p class="hint">PDF und Bilder bis 10 MB.' + (store.isDemo() ? " In der Demo bleiben sie nur bis zum Neuladen." : "") + '</p><div id="files">' + (files.id === id ? fileList() : '<p class="hint">Wird geladen</p>') + '</div><div class="acts"><label class="btn file">Datei wählen<input type="file" id="file" accept="application/pdf,image/png,image/jpeg,image/gif,image/webp"></label></div></section>' +
+      '<div class="foot"><button class="btn" data-a="edit">Bearbeiten</button>' + (e.is_suggestion && !e.archived ? "" : '<button class="btn" data-a="archive">' + (e.archived ? "Wiederherstellen" : "Archivieren") + "</button>") + (e.is_suggestion ? "" : '<button class="btn" data-a="again">Fürs nächste Jahr übernehmen</button>') + '<button class="btn quiet del" data-a="del">Löschen</button></div></div>';
+    if (keep) { Object.keys(typed).forEach(function (k) { $("#" + k).value = typed[k]; }); blanks(box); box.scrollTop = top; var f = hold && $(hold, box); if (f) f.focus({ preventScroll: true }); mark(); if (was !== raw) stepped(raw, p0, p1); }
+    else { blanks(box); open("detail", line); mark(); map.show(e); loadFiles(id); }
+  }
+  function hasPos(e) { return SO.hasPos(e); }
+  function blanks(box) { $$("input[type=date]", box).forEach(function (i) { i.classList.toggle("nil", !i.value); }); }
+
+  // ============================================================================
+  //  Formular: Name, Ort und Frist genügen, der Rest ist aufklappbar
+  // ============================================================================
+  var PF = [["contact_role", "Aufgabe", "text"], ["organiser", "Veranstalter", "text"], ["contact_email", "Mail", "email"], ["contact_phone", "Telefon", "tel"], ["contact_lang", "Sprache", "text"], ["last_contact", "Zuletzt gesprochen", "date"]];
+  function people() { var by = {}; data().forEach(function (e) { if (who(e) && !by[who(e)]) by[who(e)] = e; }); return Object.keys(by).map(function (k) { return by[k]; }).sort(function (a, b) { return L(a.contact_name, b.contact_name); }); }
+  function form(e) {
+    var F = store.fields, v = function (k) { return e && e[k] !== null && e[k] !== undefined ? esc(e[k]) : ""; }, c = e ? SO.costs(e) : [];
+    function inp(k, label, type, cls) { return "<label" + (cls ? ' class="' + cls + '"' : "") + ">" + label + '<input id="f-' + k + '" type="' + (type || "text") + '"' + (type === "url" ? ' placeholder="https://"' : "") + ' value="' + v(k) + '"></label>'; }
+    S.edit = e ? e.id : null; S.seen = e ? e.updated_at : null; S.dirty = false; S.auto = !e || !e.city && !e.country; geoSeq++;
+    $("#form").setAttribute("aria-label", e ? "Eintrag bearbeiten" : "Neuer Eintrag");
+    $("#form").innerHTML = '<div class="shead"><span>' + (e ? "Eintrag bearbeiten" : "Neuer Eintrag") + '</span><button class="btn sq close" data-close aria-label="Schliessen">' + icon("x") + '</button></div><form class="sbody" novalidate>' +
+      '<label class="big">Name<input id="f-name" placeholder="Wie heisst der Markt?" value="' + v("name") + '"></label>' +
+      '<fieldset class="kinds"><legend>Art</legend>' + Object.keys(CATS).map(function (k) { return '<label><input type="radio" name="cat" value="' + k + '"' + ((e ? SO.normCat(e) : "markt") === k ? " checked" : "") + "><span>" + svg(KIND[k], 18, "kind") + CATS[k] + "</span></label>"; }).join("") + "</fieldset>" +
+      '<label for="f-where">Ort</label><div class="wrow"><input id="f-where" autocomplete="off" enterkeyhint="search" placeholder="Stadt, Adresse oder Karten-Link"><button type="button" class="btn" data-a="geo">Suchen</button></div><div class="hits" hidden></div><p class="hint pos" role="status"></p><button type="button" class="btn" data-a="pick">' + icon("pin", 18) + "Auf Karte wählen</button>" +
+      inp("deadline", "Bewerben bis", "date") +
+      "<details" + (e ? " open" : "") + '><summary>Mehr Angaben</summary><div class="fgrid"><label>Status<select id="f-status">' + ["offen", "beworben", "wartet"].concat(results()).map(function (s) { return '<option value="' + s + '"' + (e && SO.normStatus(e) === s ? " selected" : "") + ">" + ST[s] + "</option>"; }).join("") + "</select></label>" + inp("deadline_text", "Notiz zur Frist") +
+      inp("event_start", "Termin von", "date") + inp("event_end", "Termin bis", "date") + inp("dates_text", "Termin als Text", "text", "wide") + (F ? inp("answer_by", "Antwort bis", "date") + inp("pay_by", "Zahlen bis", "date") + inp("setup_at", "Aufbau", "date") + inp("website", "Webseite", "url") : "") + inp("link", F ? "Anmeldeformular" : "Link zur Anmeldung", "url", F ? "" : "wide") +
+      inp("city", "Stadt") + inp("country", "Land") + inp("lat", "Breitengrad") + inp("lng", "Längengrad") + (F ? "" : inp("contact", "Kontakt") + inp("cost", "Kosten")) + '<label class="wide">Notiz<textarea id="f-note" rows="3">' + v("note") + "</textarea></label></div></details>" +
+      (F ? '<details class="pform"' + (e && (e.contact_name || e.contact_email || e.contact) ? " open" : "") + '><summary>Kontaktperson</summary><div class="fgrid"><label class="wide">Name<input id="f-contact_name" list="people" autocomplete="off" value="' + v("contact_name") + '"><datalist id="people">' + people().map(function (p) { return '<option value="' + esc(p.contact_name) + '">' + esc(p.organiser) + "</option>"; }).join("") + "</datalist></label>" + PF.map(function (f) { return inp(f[0], f[1], f[2]); }).join("") + '<label class="wide">Abgemacht<textarea id="f-contact_note" rows="2">' + v("contact_note") + "</textarea></label>" + (e && e.contact ? inp("contact", "Früher notiert", "text", "wide") : "") + "</div></details>" +
+        '<details class="cform"' + (e && (c.length || e.cost) ? " open" : "") + '><summary>Kosten</summary>' + (e && e.cost ? inp("cost", "Früher notiert") : "") + '<label>Währung<select id="f-currency">' + CUR.concat(!curOf(e) || CUR.indexOf(curOf(e)) >= 0 ? [] : [curOf(e)]).map(function (x) { return "<option" + (x === (curOf(e) || "CHF") ? " selected" : "") + ">" + esc(x) + "</option>"; }).join("") + '</select></label><div class="crows"></div><button type="button" class="btn quiet" data-a="crow">' + icon("plus", 18) + 'Posten dazu</button><p class="csum"></p></details>' : "") +
+      '<p class="err" role="alert" hidden></p><div class="foot"><button class="btn main">Speichern</button><button type="button" class="btn quiet" data-close>Abbrechen</button></div></form>';
+    if (F) { (c.length ? c : [["Standgebühr", ""], ["Strom", ""], ["Kaution", ""]]).forEach(crow); csum(); } pos(); blanks($("#form"));
+  }
+  function crow(c) { $("#form .crows").insertAdjacentHTML("beforeend", '<div class="crow"><input aria-label="Posten" value="' + esc(c[0]) + '"><input aria-label="Betrag" inputmode="decimal" value="' + esc(c[1]) + '"></div>'); }
+  function num(s) { s = String(s).trim().replace(/[\u2019'\s]/g, "").replace(",", "."); return /^[+-]?\d+(\.\d+)?$/.test(s) ? Number(s) : NaN; }
+  function costs() { return $$("#form .crow").map(function (r) { var i = $$("input", r); return [i[0].value.trim() || "Weiteres", i[1].value.trim() ? num(i[1].value) : null]; }).filter(function (c) { return c[1] !== null; }); }
+  function csum() { var c = costs().filter(function (x) { return !isNaN(x[1]); }); $("#form .csum").textContent = c.length ? "Zusammen " + money(sum(c), $("#f-currency").value) : ""; }
+  function fv(k) { return $("#f-" + k); }
+  function spot() { var a = num(fv("lat").value), b = num(fv("lng").value); return isNaN(a) || isNaN(b) || Math.abs(a) > 90 || Math.abs(b) > 180 ? null : [a, b]; }
+  function pos(text) { var p = spot(); $(".pos").textContent = text || (!p ? "Noch keine Position." : [[fv("city").value, fv("country").value].filter(Boolean).join(", "), p[0].toFixed(4) + ", " + p[1].toFixed(4)].filter(Boolean).join(" · ")); }
+  function fail(text, k) { var er = $("#form .err"); er.hidden = !text; er.textContent = text; var i = text && k && fv(k); if (i) { var d = i.closest("details"); if (d) d.open = true; i.focus(); } return !text; }
+  function web(t) { t = String(t).trim(); return t && !/^[a-z][a-z0-9+.-]*:/i.test(t) && /^[^\s\/]+\.[a-z]{2,}/i.test(t) ? "https://" + t : t; }
+
+  async function save() {
+    var p = {}, at = spot(), bad = costs().find(function (c) { return isNaN(c[1]); }), id = S.edit, creating = !id; if (busy) return;
+    $$('#form [id^="f-"]').forEach(function (i) { var k = i.id.slice(2); if (k !== "where") p[k] = i.value.trim(); });
+    if (!p.name) return fail("Bitte einen Namen eingeben.", "name"); if (!at) return fail("Position fehlt: Ort suchen oder auf der Karte wählen.", "where");
+    if (p.event_start && p.event_end && p.event_end < p.event_start) return fail("Termin bis liegt vor Termin von.", "event_end");
+    var u = ["website", "link"].find(function (k) { if (k in p) p[k] = web(p[k]); return p[k] && !safe(p[k]); }); if (u) return fail("Diese Internetadresse stimmt nicht: " + p[u], u); if (bad) return fail("Der Betrag bei «" + bad[0] + "» ist keine Zahl.");
+    fail(""); p.category = $('#form [name="cat"]:checked').value; p.lat = at[0]; p.lng = at[1]; if (store.fields) { p.cost_items = costs(); var old = id && get(id); if (!p.cost_items.length && p.currency === (curOf(old) || "CHF")) p.currency = old && old.currency || ""; } // ohne Beträge keine Währung erfinden
+    var b = $("#form .btn.main"), saved = null; b.disabled = true; busy = true;
+    try { saved = creating ? await store.create(p) : await store.update(id, p, S.seen); }
+    catch (x) { if (x.conflict) { try { await store.refetch(); } catch (y) { /* Hinweis steht oben */ } clash(); } else fail(x.message || "Speichern ging nicht."); }
+    finally { busy = false; b.disabled = false; }
+    if (!saved) return; S.dirty = false; if (creating && S.pool !== "aktiv") { S.pool = "aktiv"; } render(); detail(saved.id); sameElsewhere(get(saved.id));
+  }
+  // Dieselbe Person bei mehreren Märkten: neue Nummer oder Mail auf Wunsch überall eintragen
+  function sameElsewhere(e) {
+    var K = ["contact_role", "organiser", "contact_email", "contact_phone", "contact_lang"], l = store.fields && e ? mates(e).filter(function (x) { return K.some(function (k) { return (x[k] || "") !== (e[k] || ""); }); }) : [];
+    if (!l.length) return toast("Gespeichert.");
+    toast("Gespeichert.", { label: "Person auch bei " + many(l.length, "anderem", "anderen") + " ändern", run: function () { var p = {}; K.forEach(function (k) { p[k] = e[k] || ""; }); work(async function () { for (var i = 0; i < l.length; i++) { var x = get(l[i].id); if (x) await store.update(x.id, p, x.updated_at); } toast("Überall geändert."); }); } });
+  }
+  function clash() {
+    var c = $("#form .clash"); if (c) c.remove(); $("#form .sbody").insertAdjacentHTML("afterbegin", '<div class="clash" role="alert"><b>Gleichzeitig geändert</b>Die andere Person hat diesen Eintrag eben geändert. Deine Eingaben sind noch da, aber nicht gespeichert.<div class="acts"><button type="button" class="btn" data-a="reload">Neu laden</button><button type="button" class="btn main" data-a="force">Trotzdem überschreiben</button></div></div>'); $("#form").scrollTop = 0; $("#form .clash .btn").focus();
+  }
+
+  // ---------- Ortssuche: Nominatim von OpenStreetMap, höchstens eine Anfrage je Sekunde, nur auf Knopf oder Enter ----------
+  var GEO = "https://nominatim.openstreetmap.org", geoLast = 0, geoCache = {}, geoSeq = 0;
+  async function ask(path, my) {
+    if (geoCache[path]) return geoCache[path]; var t = Math.max(0, geoLast + 1200 - Date.now()); geoLast = Date.now() + t; if (t) await new Promise(function (r) { setTimeout(r, t); }); if (my !== geoSeq) return null;
+    var c = new AbortController(), k = setTimeout(function () { c.abort(); }, 10000);
+    try { var r = await fetch(GEO + path + "&format=json&addressdetails=1&accept-language=de", { signal: c.signal, headers: { Accept: "application/json" } }); if (!r.ok) throw new Error("Suche " + r.status); return (geoCache[path] = await r.json()); } finally { clearTimeout(k); }
+  }
+  function town(a) { a = a || {}; return a.city || a.town || a.village || a.municipality || a.county || ""; }
+  function setPos(a, b, city, country) {
+    fv("lat").value = (+a).toFixed(5); fv("lng").value = (+b).toFixed(5); S.dirty = true; $(".hits").hidden = true;
+    if (city !== undefined) { fv("city").value = city; fv("country").value = country; S.auto = true; return pos(); } pos();
+    if (!S.auto) return; var my = ++geoSeq; // Stadt und Land nur füllen, wenn sie niemand von Hand geschrieben hat
+    ask("/reverse?zoom=12&lat=" + (+a).toFixed(5) + "&lon=" + (+b).toFixed(5), my).then(function (r) { if (!r || my !== geoSeq || !S.auto) return; fv("city").value = town(r.address); fv("country").value = (r.address || {}).country || ""; pos(); }).catch(function () { /* von Hand eintragen geht immer */ });
+  }
+  function coords(t) { var m = t.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || t.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || t.match(/[?&](?:ll|coordinate|q)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/i) || t.match(/^(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)$/); return m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180 ? m : null; }
+  async function geo() {
+    var t = fv("where").value.trim(), m = coords(t), h = $(".hits"), my; if (/goo\.gl|apple\.co\//i.test(t)) return pos("Kurzlink: bitte im Browser öffnen und die lange Adresse einfügen.");
+    if (m) return setPos(m[1], m[2]); if (/^https?:/i.test(t)) return pos("In diesem Link stehen keine Koordinaten."); if (t.length < 3) return pos("Bitte mindestens drei Buchstaben eingeben.");
+    my = ++geoSeq; pos("Wird gesucht");
+    try { var r = await ask("/search?limit=5&q=" + encodeURIComponent(t), my); if (!r || my !== geoSeq) return; pos(); h.hidden = false; h.hits = r; h.innerHTML = r.length ? r.map(function (x, i) { return '<button type="button" data-hit="' + i + '">' + esc(x.display_name) + "</button>"; }).join("") : "<p>Kein Treffer. Anders schreiben oder auf der Karte wählen.</p>"; }
+    catch (e) { if (my === geoSeq) pos("Die Ortssuche antwortet gerade nicht. Auf der Karte wählen geht."); }
   }
 
   // ============================================================================
-  //  Formular
+  //  Anmeldung, Konto, keine Verbindung
   // ============================================================================
-  // Befüllt das Formular (Bearbeitungs-Zustand + Felder), OHNE das Sheet zu
-  // öffnen. openForm ruft danach openSheet auf; der Schnellpfad „Position ändern"
-  // nutzt fillForm allein und geht direkt in den Karten-Pick-Modus.
-  function fillForm(entry) {
-    // Beim (Neu-)Befüllen laufende Geo-Anfragen entwerten und eine evtl. sichtbare
-    // Konflikt-Leiste zurücksetzen.
-    invalidateGeo();
-    hideFormConflict();
-    state.editingId = entry ? entry.id : null;
-    // updated_at merken, um beim Speichern gleichzeitige Fremdänderungen zu erkennen.
-    state.editUpdatedAt = entry ? (entry.updated_at || null) : null;
-    el.formTitle.textContent = entry ? "Eintrag bearbeiten" : "Neuer Eintrag";
-    el["f-id"].value = entry ? entry.id : "";
-    el["f-name"].value = entry ? (entry.name || "") : "";
-    el["f-cat"].value = entry ? SO.normCat(entry) : "festival";
-    el["f-status"].value = entry ? SO.normStatus(entry) : "offen";
-    el["f-lat"].value = entry && entry.lat != null ? entry.lat : "";
-    el["f-lng"].value = entry && entry.lng != null ? entry.lng : "";
-    el["f-city"].value = entry ? (entry.city || "") : "";
-    el["f-country"].value = entry ? (entry.country || "") : "";
-    el["f-dates"].value = entry ? (entry.dates_text || "") : "";
-    el["f-event-start"].value = entry ? (entry.event_start || "") : "";
-    el["f-event-end"].value = entry ? (entry.event_end || "") : "";
-    el["f-deadline"].value = entry ? (entry.deadline || "") : "";
-    el["f-deadlinetext"].value = entry ? (entry.deadline_text || "") : "";
-    el["f-link"].value = entry ? (entry.link || "") : "";
-    el["f-contact"].value = entry ? (entry.contact || "") : "";
-    el["f-cost"].value = entry ? (entry.cost || "") : "";
-    el["f-note"].value = entry ? (entry.note || "") : "";
-    el["f-geosearch"].value = "";
-    el["f-paste"].value = "";
-    el["f-pastehint"].textContent = defaultPasteHint; // Hinweistext zurücksetzen
-    el["f-geosuggest"].hidden = true;
-    el["f-geosuggest"].innerHTML = "";
+  function acct(on) {
+    var m = $(".amenu"); if (!m) return; m.hidden = !on; $("[data-acct]").setAttribute("aria-expanded", !!on); if (!on) return;
+    m.innerHTML = store.isDemo() ? "<p>Erfundene Beispiele. Änderungen bleiben nur in diesem Browser.</p><button data-reset-demo>Demo zurücksetzen</button>" : "<p>Angemeldet als</p><strong>" + esc(store.user && store.user.email) + "</strong><p>Stand " + esc(since(store.at)) + "</p><button data-logout>Abmelden</button>"; $("button", m).focus();
   }
-
-  function openForm(entry) {
-    fillForm(entry);
-    openSheet("form");
+  var mailTo = "", badLink = /error_description=|error_code=/.test(location.hash);
+  function gate(k, note) {
+    var g = $("#gate"), code = (window.STANDORT_CONFIG || {}).emailCode === true, at = swinging(); acct(false); if ($("#load")) $("#load").remove(); if (at >= 0) S.swing = at;
+    if (!k) { g.hidden = true; g.innerHTML = ""; $("#app").hidden = false; return; }
+    if (S.sheet) hide(); $("#app").hidden = true; g.hidden = false; g.className = "gate";
+    var T = { mail: ["Anmelden", "Du bekommst einen Anmelde-Link per E-Mail. Öffne ihn auf diesem Gerät. Nur freigeschaltete Adressen haben Zugriff."], sent: ["Schau in dein Postfach", "Der Anmelde-Link ist unterwegs an " + mailTo + ". Öffne die Mail auf diesem Gerät, dann bist du angemeldet."],
+      off: ["Keine Verbindung", "Der Server antwortet nicht. Bitte die Internetverbindung prüfen und noch einmal versuchen."], config: ["Konfiguration fehlerhaft", "Die Datei config.js fehlt oder ist unvollständig."] }[k];
+    g.innerHTML = '<div class="big">' + LOGO + "<b>Windrose</b><p>Märkte, Festivals und Messen: Fristen, Orte, Zusagen.</p></div><form novalidate data-k=\"" + k + '"><h1>' + T[0] + "</h1><p>" + esc(T[1]) + "</p>" +
+      (k === "mail" ? '<label>E-Mail<input id="g-mail" type="email" inputmode="email" autocomplete="email" value="' + esc(mailTo) + '"></label>' : k === "sent" && code ? '<label>Oder Code aus der Mail<input id="g-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>' : "") + '<p class="err" role="alert"' + (note ? "" : " hidden") + ">" + esc(note) + "</p>" +
+      (k === "mail" ? '<button class="btn main">Anmelde-Link senden</button>' : k === "sent" ? (code ? '<button class="btn main">Anmelden</button>' : "") + '<button type="button" class="btn" data-gate="mail">Andere E-Mail</button>' : '<button type="button" class="btn main" data-reload>Erneut versuchen</button>') + "</form>"; ($("input", g) || $("button", g)).focus(); swing($(".nd", g), at);
   }
-
-  // Strikte Dezimal-Validierung der GESAMTEN Eingabe. parseFloat("47foo") wäre 47
-  // (führende Zahl), was falsche Koordinaten durchlässt. Hier muss der komplette
-  // getrimmte String eine reine Dezimalzahl sein, sonst NaN.
-  function parseCoord(raw) {
-    var s = String(raw == null ? "" : raw).trim().replace(",", ".");
-    if (!/^[+-]?\d+(\.\d+)?$/.test(s)) return NaN;
-    var n = Number(s);
-    return Number.isFinite(n) ? n : NaN;
+  async function signIn(f) {
+    var er = $(".err", f), b = $(".btn.main", f), k = f.dataset.k, v = k === "mail" ? $("#g-mail").value.trim().toLowerCase() : k === "sent" && $("#g-code") ? $("#g-code").value.trim() : ""; if (!b || k !== "mail" && k !== "sent") return;
+    function say(t) { er.hidden = !t; er.textContent = t; } if (k === "mail" && !/^\S+@\S+\.\S+$/.test(v)) return say("Bitte eine gültige E-Mail-Adresse eingeben."); if (k === "sent" && !v) return say("Bitte den Code eingeben.");
+    say(""); b.disabled = true; try { if (k === "mail") { await store.sendOtp(v); mailTo = v; gate("sent"); } else await store.verifyOtp(mailTo, v); } catch (x) { say(x.message || "Das ging nicht."); } finally { b.disabled = false; }
   }
-
-  async function saveForm(ev) {
-    if (ev) ev.preventDefault();
-    var name = el["f-name"].value.trim();
-    var lat = parseCoord(el["f-lat"].value);
-    var lng = parseCoord(el["f-lng"].value);
-    if (!name) { SO.toast("Bitte einen Namen eingeben.", "error"); el["f-name"].focus(); return; }
-    if (!isFinite(lat) || !isFinite(lng)) {
-      SO.toast("Position fehlt oder ungültig — Ort suchen, auf Karte wählen oder Koordinaten als „lat, lng“ einfügen.", "error");
-      return;
-    }
-    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-      SO.toast("Koordinaten außerhalb des gültigen Bereichs (Breite ±90, Länge ±180).", "error");
-      return;
-    }
-    var evStart = el["f-event-start"].value || null;
-    var evEnd = el["f-event-end"].value || null;
-    // Date-Inputs liefern „YYYY-MM-DD" — String-Vergleich ist chronologisch korrekt.
-    if (evStart && evEnd && evEnd < evStart) {
-      SO.toast("„Termin bis“ darf nicht vor „Termin von“ liegen.", "error");
-      return;
-    }
-    var payload = {
-      name: name,
-      category: el["f-cat"].value,
-      status: el["f-status"].value,
-      lat: lat, lng: lng,
-      city: el["f-city"].value.trim(),
-      country: el["f-country"].value.trim(),
-      dates_text: el["f-dates"].value.trim(),
-      event_start: evStart,
-      event_end: evEnd,
-      deadline: el["f-deadline"].value || null,
-      deadline_text: el["f-deadlinetext"].value.trim(),
-      link: el["f-link"].value.trim(),
-      contact: el["f-contact"].value.trim(),
-      cost: el["f-cost"].value.trim(),
-      note: el["f-note"].value.trim()
-    };
-    el["f-save"].disabled = true;
-    try {
-      var saved;
-      var wasCreating = !state.editingId;
-      if (!wasCreating) saved = await store.update(state.editingId, payload, state.editUpdatedAt);
-      else saved = await store.create(payload);
-      closeSheet("form");
-      SO.toast("Gespeichert.", "ok");
-      if (saved && saved.id) {
-        // Neue eigene Einträge gehören immer zu „Aktiv". Wird einer aus dem
-        // Vorschlags- oder Archiv-Pool angelegt, dorthin wechseln, bevor das
-        // Detail geöffnet wird.
-        if (wasCreating && state.pool !== "aktiv") setPool("aktiv");
-        openDetail(saved.id);
-      }
-    } catch (e) {
-      if (e && e.conflict) {
-        // Gleichzeitige Fremdänderung: NICHTS überschreiben. Frische Werte holen
-        // und im Formular eine Konflikt-Leiste zeigen. Der/die Nutzer:in wählt
-        // bewusst: „Neu laden" (eigene Eingaben verwerfen) oder „Trotzdem
-        // überschreiben" (mit dem frischen Versionsstempel speichern).
-        try { await store.refetch(); } catch (_) {}
-        showFormConflict();
-      } else {
-        SO.toast(e.message || "Speichern fehlgeschlagen.", "error");
-      }
-    } finally {
-      el["f-save"].disabled = false;
-    }
+  function showApp() { if (store.isDemo() || store.online) cleanAddress(); if ($("#app").hidden || !$("#gate").hidden) { S.swing = -1; gate(""); go(S.view); swing($(".brand .nd"), S.swing); opening(); } }
+  // Nach dem Anmelde-Link steht der Schlüssel in der Adresse: weg damit, aber erst, wenn die Anmeldung ihn gelesen hat.
+  function cleanAddress() { if (/access_token=|refresh_token=|error_description=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search); }
+  function onAuth() {
+    if (store.isDemo()) return; if (store.user) { if (store.at) showApp(); return; }
+    var no = store.notAllowed; store.notAllowed = false; if (no || $("#gate").hidden || $("#gate form").dataset.k === "off") { gate("mail", no ? "Diese E-Mail ist nicht freigeschaltet." : badLink ? "Dieser Anmelde-Link gilt nicht mehr. Bitte einen neuen senden." : ""); badLink = false; cleanAddress(); }
   }
-
-  // ---------- Formular-Konflikt (Lost-Update, geteilter Modus) ----------
-  function showFormConflict() { if (el.formConflict) el.formConflict.hidden = false; }
-  function hideFormConflict() { if (el.formConflict) el.formConflict.hidden = true; }
-
-  // „Neu laden": eigene Änderungen verwerfen, frische Werte ins Formular laden.
-  function onConflictReload() {
-    hideFormConflict();
-    var fresh = store.getById(state.editingId);
-    if (!fresh) {
-      SO.toast("Der Eintrag wurde von der anderen Person gelöscht.", "error");
-      closeSheet("form");
-      return;
-    }
-    openForm(fresh); // setzt Felder + state.editUpdatedAt auf den frischen Stand
-  }
-
-  // „Trotzdem überschreiben": mit dem frischen updated_at erneut speichern —
-  // die eigenen (im Formular stehenden) Eingaben gewinnen.
-  function onConflictOverwrite() {
-    hideFormConflict();
-    var fresh = store.getById(state.editingId);
-    if (!fresh) {
-      SO.toast("Der Eintrag wurde von der anderen Person gelöscht.", "error");
-      closeSheet("form");
-      return;
-    }
-    state.editUpdatedAt = fresh.updated_at || null;
-    saveForm();
-  }
-
-  // ---------- Ortssuche (Nominatim) ----------
-  // Kein Autocomplete/kein Debounce (OSM-Policy). Suche NUR per Enter oder Button.
-  var geoAbort = null;
-  function triggerGeoSearch() {
-    var q = el["f-geosearch"].value.trim();
-    if (q.length < 3) { SO.toast("Bitte mindestens 3 Zeichen eingeben.", "error"); return; }
-    // Cache: identische Anfrage nicht erneut ans OSM-Netz schicken.
-    if (geoCache[q]) { showGeoResults(geoCache[q]); return; }
-    if (!nominatimGate()) {
-      SO.toast("Kurz warten — die Kartensuche ist auf 1 Anfrage/Sekunde begrenzt.", "error");
-      return;
-    }
-    runGeoSearch(q);
-  }
-  async function runGeoSearch(q) {
-    try {
-      if (geoAbort) geoAbort.abort();
-      geoAbort = new AbortController();
-      var url = NOMINATIM_BASE + "/search?format=json&addressdetails=1&limit=5&accept-language=de&q=" + encodeURIComponent(q);
-      var res = await fetch(url, { signal: geoAbort.signal, headers: { "Accept": "application/json" } });
-      if (!res.ok) throw new Error("Suche nicht verfügbar");
-      var results = await res.json();
-      geoCache[q] = results;
-      showGeoResults(results);
-    } catch (e) {
-      if (e.name !== "AbortError") {
-        el["f-geosuggest"].hidden = true;
-        SO.toast("Ortssuche gerade nicht verfügbar.", "error");
-      }
-    }
-  }
-  function showGeoResults(results) {
-    if (!results || !results.length) {
-      el["f-geosuggest"].hidden = true;
-      SO.toast("Keine Treffer für diese Suche.", "error");
-      return;
-    }
-    el["f-geosuggest"].innerHTML = results.map(function (r, i) {
-      return '<button type="button" data-i="' + i + '">' + esc(r.display_name) + "</button>";
-    }).join("");
-    el["f-geosuggest"]._results = results;
-    el["f-geosuggest"].hidden = false;
-  }
-  function pickGeoResult(i) {
-    var r = (el["f-geosuggest"]._results || [])[i];
-    if (!r) return;
-    var lat = parseFloat(r.lat), lng = parseFloat(r.lon);
-    el["f-lat"].value = lat.toFixed(5);
-    el["f-lng"].value = lng.toFixed(5);
-    var a = r.address || {};
-    var city = a.city || a.town || a.village || a.municipality || a.county || "";
-    if (city) el["f-city"].value = city;
-    if (a.country) el["f-country"].value = a.country;
-    el["f-geosuggest"].hidden = true;
-    el["f-geosearch"].value = "";
-    if (mapInited) SO.map.setPickMarker(lat, lng);
-  }
-
-  // ---------- Koordinaten / Link einfügen ----------
-  function parseLocationInput(text) {
-    if (!text) return null;
-    var t = text.trim();
-    if (/maps\.app\.goo\.gl|goo\.gl\/maps|maps\.apple\.com\/\?address|apple\.co\//i.test(t)) {
-      return { shortlink: true };
-    }
-    var m;
-    // Google: @lat,lng  (auch /place/...@lat,lng)
-    m = t.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
-    if (m) return valid(m[1], m[2]);
-    // Google: !3dlat!4dlng
-    m = t.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
-    if (m) return valid(m[1], m[2]);
-    // Apple: ll= oder coordinate=
-    m = t.match(/[?&](?:ll|coordinate)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/i);
-    if (m) return valid(m[1], m[2]);
-    // ?q=lat,lng  / &q=lat,lng
-    m = t.match(/[?&]q=(-?\d+\.\d+),\s*(-?\d+\.\d+)/i);
-    if (m) return valid(m[1], m[2]);
-    // reines "lat, lng"
-    m = t.match(/^(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/);
-    if (m) return valid(m[1], m[2]);
-    return null;
-  }
-  function valid(a, b) {
-    var lat = parseFloat(a), lng = parseFloat(b);
-    if (!isFinite(lat) || !isFinite(lng)) return null;
-    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
-    return { lat: lat, lng: lng };
-  }
-  function onPasteInput() {
-    var val = el["f-paste"].value;
-    if (!val.trim()) { el["f-pastehint"].textContent = defaultPasteHint; return; }
-    var parsed = parseLocationInput(val);
-    if (parsed && parsed.shortlink) {
-      el["f-pastehint"].textContent = "Kurzlink erkannt: bitte im Browser öffnen und die vollständige URL (mit Koordinaten) hier einfügen.";
-      return;
-    }
-    if (parsed) {
-      el["f-lat"].value = parsed.lat.toFixed(5);
-      el["f-lng"].value = parsed.lng.toFixed(5);
-      el["f-pastehint"].textContent = "Koordinaten übernommen: " + parsed.lat.toFixed(4) + ", " + parsed.lng.toFixed(4);
-      if (mapInited) SO.map.setPickMarker(parsed.lat, parsed.lng);
-      reverseGeocodeFill(parsed.lat, parsed.lng);
-    } else {
-      el["f-pastehint"].textContent = "Keine Koordinaten erkannt. Erwartet: Google-/Apple-Maps-Link oder „lat, lng“.";
-    }
-  }
-  var defaultPasteHint = "Aus Google Maps, Apple Maps oder als „lat, lng“. Kurzlinks (maps.app.goo.gl) vorher im Browser öffnen und die vollständige URL kopieren.";
-
-  // ---------- Position auf Karte wählen ----------
-  function startPick() {
-    var lat = parseCoord(el["f-lat"].value);
-    var lng = parseCoord(el["f-lng"].value);
-    var initial = (isFinite(lat) && isFinite(lng)) ? [lat, lng] : null;
-    state.pickActive = true;
-    closeSheet("form");
-    setView("map");
-    SO.map.invalidate();
-    SO.map.enablePick(onPickUpdate, initial);
-    el.pickBanner.hidden = false;
-  }
-  function finishPick() {
-    state.pickActive = false;
-    SO.map.disablePick();
-    el.pickBanner.hidden = true;
-    openSheet("form");
-  }
-  function onPickUpdate(lat, lng) {
-    el["f-lat"].value = lat.toFixed(5);
-    el["f-lng"].value = lng.toFixed(5);
-    reverseGeocodeFill(lat, lng);
-  }
-
-  // Reverse-Geocoding teilt sich den Nominatim-Rate-Limiter mit der Suche.
-  // Bei Rate-Limit wird der Aufruf kurz vertagt (leichte Warteschlange), statt
-  // ihn zu verwerfen. Ein Token verhindert, dass eine veraltete Antwort neuere
-  // Stadt/Land-Werte überschreibt.
-  var revToken = 0;
-  function reverseGeocodeFill(lat, lng) {
-    if (el["f-city"].value.trim() && el["f-country"].value.trim()) return; // nicht überschreiben
-    var myToken = ++revToken;
-    scheduleReverse(lat, lng, myToken);
-  }
-  function scheduleReverse(lat, lng, myToken) {
-    if (myToken !== revToken) return; // durch neuere Anfrage überholt
-    if (!nominatimGate()) {
-      setTimeout(function () { scheduleReverse(lat, lng, myToken); }, NOMINATIM_MIN_INTERVAL);
-      return;
-    }
-    doReverse(lat, lng, myToken);
-  }
-  async function doReverse(lat, lng, myToken) {
-    try {
-      var url = NOMINATIM_BASE + "/reverse?format=json&accept-language=de&lat=" + lat + "&lon=" + lng;
-      var res = await fetch(url, { headers: { "Accept": "application/json" } });
-      if (!res.ok) return;
-      var r = await res.json();
-      if (myToken !== revToken) return; // veraltete Antwort verwerfen
-      var a = r.address || {};
-      var city = a.city || a.town || a.village || a.municipality || a.county || "";
-      if (city && !el["f-city"].value.trim()) el["f-city"].value = city;
-      if (a.country && !el["f-country"].value.trim()) el["f-country"].value = a.country;
-    } catch (e) { /* optional */ }
+  async function retry() { if (connecting || store.isDemo() || !store.supabase) return; connecting = true; renderState(); try { await store.connect(); } catch (e) { /* der Hinweis bleibt stehen */ } connecting = false; if (!$("#app").hidden) renderState(); }
+  function onChange() {
+    if ($("#app").hidden) return; render(); if (S.sheet !== "detail" || !S.sel) return;
+    if (get(S.sel)) detail(S.sel, true); else { hide(); if (!busy) toast("Dieser Eintrag wurde gelöscht."); }
   }
 
   // ============================================================================
-  //  Auswahl / Sync
+  //  Ereignisse
   // ============================================================================
-  function setSelected(id) {
-    state.selectedId = id;
-    var prev = el.rows.querySelector(".row.is-selected");
-    if (prev) prev.classList.remove("is-selected");
-    var row = el.rows.querySelector('.row[data-id="' + cssEscape(id) + '"]');
-    if (row) row.classList.add("is-selected");
-    if (el.calendarGrid) {
-      el.calendarGrid.querySelectorAll(".calendar-event.is-selected").forEach(function (node) {
-        node.classList.remove("is-selected");
-      });
-      el.calendarGrid.querySelectorAll('.calendar-event[data-id="' + cssEscape(id) + '"]').forEach(function (node) {
-        node.classList.add("is-selected");
-      });
+  async function action(a, b) {
+    var id = S.sel, e = get(id), later = null;
+    function sure() { if (b.dataset.sure) return true; b.dataset.sure = 1; b.textContent = "Endgültig löschen?"; return false; }
+    if (a === "geo") geo(); else if (a === "crow") { crow(["", ""]); $$("#form .crow:last-child input")[0].focus(); } else if (a === "force") { var fr = get(S.edit); if (!fr) { S.dirty = false; hide(); return toast("Der Eintrag wurde gelöscht."); } S.seen = fr.updated_at; $(".clash").remove(); save(); }
+    else if (a === "reload") { var f2 = get(S.edit); if (!f2) { hide(); return toast("Der Eintrag wurde gelöscht."); } form(f2); toast("Neu geladen."); $("#form .close").focus(); }
+    else if (a === "pick" || a === "pos") { if (a === "pos") form(e); else later = S.dirty; var s = spot(), n = S.edit; hide(); S.edit = n; S.dirty = !!later; map.pick(function (x, y) { setPos(x, y); }, s); go("map"); toast(s ? "Punkt ziehen oder neu tippen." : "Auf die Karte tippen."); }
+    else if (!e) return;
+    else if (a === "visit") { var v1 = $("#v1").value, v2 = $("#v2").value || v1; if (!pd(v1)) return toast("Bitte den ersten Tag wählen."); if (v2 < v1) return toast("Der letzte Tag liegt vor dem ersten."); $("#v1").defaultValue = v1; $("#v2").defaultValue = $("#v2").value; await change(id, { visit_start: v1, visit_end: v2 }, "Besuch im Kalender markiert."); }
+    else if (a === "novisit") await change(id, { visit_start: null, visit_end: null }, "Plan entfernt.");
+    else if (a === "note") { var t = $("#note"), old = t.defaultValue; t.defaultValue = t.value; if (!(await change(id, { note: t.value.trim() }, "Notiz gespeichert.")) && $("#note") === t) t.defaultValue = old; }
+    else if (a === "adopt") { if (await change(id, { is_suggestion: false }, "Übernommen, jetzt unter Aktiv.")) hide(); }
+    else if (a === "archive") { if (await change(id, { archived: !e.archived }, e.archived ? "Wiederhergestellt." : e.is_suggestion ? "Vorschlag verworfen." : "Archiviert.")) hide(); }
+    else if (a === "edit") { form(e); open("form"); } else if (a === "who" || a === "cost") {
+      form(e); open("form"); var d = $(a === "who" ? ".pform" : ".cform") || $("#form details"), i = store.fields ? $(a === "who" ? "#f-contact_name" : ".crow input", d) : fv(a === "who" ? "contact" : "cost"); d.open = true; i.scrollIntoView({ block: "center" }); requestAnimationFrame(function () { i.focus({ preventScroll: true }); });
     }
-    if (mapInited) {
-      SO.map.select(id);
-      // Auf Mobile ist die Karte in der Listenansicht display:none. Leaflet kann
-      // in einem 0×0-Container keine gültige Projektion berechnen; der Detail-
-      // Aufruf würde sonst vor dem Öffnen des Sheets abbrechen.
-      if (el.map.offsetWidth > 0 && el.map.offsetHeight > 0) SO.map.flyTo(id);
-    }
-  }
-  function cssEscape(s) { return String(s).replace(/["\\]/g, "\\$&"); }
-
-  // ============================================================================
-  //  Ansicht (Mobile-Tabs / Desktop)
-  // ============================================================================
-  function setView(view) {
-    if (["map", "list", "calendar"].indexOf(view) === -1) return;
-    if (view === "calendar" && state.pool !== "aktiv") {
-      state.pool = "aktiv";
-      el.segBtns.forEach(function (b) {
-        var on = b.dataset.pool === "aktiv";
-        b.classList.toggle("is-on", on);
-        b.setAttribute("aria-selected", on ? "true" : "false");
-      });
-      render();
-    }
-    state.view = view;
-    el.app.dataset.view = view;
-    el.tabs.forEach(function (t) {
-      var tv = t.dataset.tab;
-      var on = tv === view;
-      t.setAttribute("aria-current", on ? "true" : "false");
+    else if (a === "ics") { var l = document.createElement("a"); l.href = URL.createObjectURL(new Blob([ics(e)], { type: "text/calendar" })); l.download = "windrose-" + String(e.name).toLowerCase().replace(/[^a-z0-9äöüéèê]+/g, "-") + ".ics"; l.click(); setTimeout(function () { URL.revokeObjectURL(l.href); }, 1000); toast("Kalenderdatei erstellt."); }
+    else if (a === "again") await work(async function () {
+      var c = Object.assign({}, e, { status: "offen", archived: false, dates_text: "", event_start: null, event_end: null, deadline: null, deadline_text: "", answer_by: null, pay_by: null, setup_at: null, visit_start: null, visit_end: null });
+      var r = await store.create(c); detail(r.id); toast("Übernommen: Kontakt, Links und Kosten bleiben, die Daten sind leer.");
     });
-    el.viewBtns.forEach(function (button) {
-      var on = button.dataset.viewTarget === view;
-      button.classList.toggle("is-on", on);
-      button.setAttribute("aria-pressed", on ? "true" : "false");
-    });
-    el.filterMenu.open = false;
-    var filterHost = view === "calendar" ? el.calendarFilterHost : el.listFilterHost;
-    if (el.filterControls.parentElement !== filterHost) filterHost.appendChild(el.filterControls);
-    if (view === "calendar") renderCalendar();
-    if (view === "map" && mapInited) SO.map.invalidate();
+    else if (a === "del") { if (!sure()) return; await work(async function () { var r = await store.remove(id, e.updated_at); if (S.sel === id) hide(); toast("Gelöscht." + (r && r.warning ? " " + r.warning : "")); }); }
+    else if (a === "rmfile") { var x = (files.list || []).find(function (y) { return y.id === b.dataset.f; }); if (!x || !sure()) return; await work(async function () { await store.removeFile(id, x); toast("Datei gelöscht."); await loadFiles(id); }); }
   }
-
-  function setPool(pool) {
-    if (["aktiv", "vorschlag", "archiv"].indexOf(pool) === -1) return;
-    state.pool = pool;
-    el.segBtns.forEach(function (b) {
-      var on = b.dataset.pool === pool;
-      b.classList.toggle("is-on", on);
-      b.setAttribute("aria-selected", on ? "true" : "false");
-    });
-    if (state.openSheet === "detail") closeSheet("detail");
-    else clearSelection();
-    render(); // Liste UND Karte auffrischen (gleiche Filterquelle)
-    setView(state.view);
-  }
-
-  // ============================================================================
-  //  Auth-UI
-  // ============================================================================
-  function applyAccountUI() {
-    if (store.isDemo()) {
-      el.demoBadge.hidden = false;
-      el.userEmail.hidden = true;
-      el.btnLogout.hidden = true;
-    } else {
-      el.demoBadge.hidden = true;
-      if (store.user) {
-        el.userEmail.hidden = false;
-        el.userEmail.textContent = store.user.email;
-        el.btnLogout.hidden = false;
-      } else {
-        el.userEmail.hidden = true;
-        el.btnLogout.hidden = true;
-      }
-    }
-  }
-
-  function onAuthChange() {
-    if (store.isDemo()) return;
-    if (store.user) {
-      el.auth.hidden = true;
-      showApp();
-    } else {
-      el.auth.hidden = false;
-      el.app.hidden = true;
-      if (store.notAllowed) {
-        // Nach Login als nicht freigeschaltet erkannt → zurück zur E-Mail-Eingabe.
-        el["auth-step-code"].hidden = true;
-        el["auth-step-email"].hidden = false;
-        if (el["auth-code-fallback"]) el["auth-code-fallback"].hidden = true;
-        if (el["auth-code-toggle"]) el["auth-code-toggle"].hidden = false;
-        setAuthMsg("Diese E-Mail ist nicht freigeschaltet.", "error");
-        store.notAllowed = false;
-      }
-    }
-    applyAccountUI();
-  }
-
-  // Blockierender Fehlerbildschirm. Zwei Fälle, gleicher Bildschirm (#connError):
-  //  - "config": config.js fehlt/unvollständig/ungültige URL → Hinweis auf config.js.
-  //  - "connection" (Default): Zugangsdaten ok, aber Supabase nicht erreichbar.
-  // In keinem Fall ein stiller Demo-Fallback.
-  function showConnectionError(kind) {
-    if (el.auth) el.auth.hidden = true;
-    if (el.app) el.app.hidden = true;
-    if (kind === "config") {
-      if (el.connErrorTitle) el.connErrorTitle.textContent = "Konfiguration fehlerhaft";
-      if (el.connErrorText) el.connErrorText.textContent =
-        "Konfiguration unvollständig oder fehlerhaft — config.js prüfen.";
-    } else {
-      if (el.connErrorTitle) el.connErrorTitle.textContent = "Verbindung fehlgeschlagen";
-      if (el.connErrorText) el.connErrorText.textContent =
-        "Verbindung zum Server fehlgeschlagen. Bitte Internetverbindung prüfen und erneut versuchen.";
-    }
-    if (el.connError) el.connError.hidden = false;
-  }
-
-  // Magic-Link-Landung: Sobald die Session steht, die Auth-Tokens aus der
-  // Adresszeile entfernen (#access_token…/#error…), damit die URL sauber bleibt.
-  // Idempotent — falls supabase-js den Hash schon geräumt hat, passiert nichts.
-  function stripAuthHash() {
-    try {
-      var h = window.location.hash || "";
-      if (!h) return;
-      if (/access_token=|refresh_token=|[#&]type=|error_description=|[#&]expires_in=/.test(h)) {
-        window.history.replaceState(null, document.title,
-          window.location.pathname + window.location.search);
-      }
-    } catch (e) { /* ignore */ }
-  }
-
-  function showApp() {
-    stripAuthHash();
-    el.app.hidden = false;
-    if (!mapInited) {
-      SO.map.init({ onSelect: function (id) { openDetail(id); } });
-      mapInited = true;
-    }
-    applyAccountUI();
-    setView(state.view);
-    render();
-    SO.map.invalidate();
-  }
-
-  // ============================================================================
-  //  Event-Wiring
-  // ============================================================================
   function wire() {
-    // Suche
-    el.search.addEventListener("input", function () {
-      state.search = this.value.trim().toLowerCase();
-      render();
-    });
-    // Shop-artige Facetten: Land, Art und Status lassen sich unabhängig und
-    // jeweils mehrfach auswählen. Sortierung bleibt separat.
-    el.countryOptions.addEventListener("change", function (ev) {
-      var input = ev.target.closest('input[data-country]');
-      if (!input) return;
-      if (input.checked) state.countries.add(input.dataset.country);
-      else state.countries.delete(input.dataset.country);
-      render();
-    });
-    el.filterClear.addEventListener("click", function () {
-      state.countries.clear();
-      state.cats = new Set(SO.CATEGORIES);
-      state.statuses = new Set(FILTER_STATUSES);
-      render();
-    });
-    el.filterMenu.addEventListener("click", function (ev) {
-      var tab = ev.target.closest("[data-filter-tab]");
-      if (!tab) return;
-      var target = tab.dataset.filterTab;
-      el.filterTabs.forEach(function (button) {
-        var on = button.dataset.filterTab === target;
-        button.classList.toggle("is-on", on);
-        button.setAttribute("aria-selected", on ? "true" : "false");
-      });
-      el.filterPanels.forEach(function (panel) {
-        var on = panel.dataset.filterPanel === target;
-        panel.classList.toggle("is-on", on);
-        panel.hidden = !on;
-      });
-    });
+    $$(".sheet").forEach(pull); document.addEventListener("touchstart", function () { /* damit iOS :active zeigt */ }, { passive: true });
     document.addEventListener("click", function (ev) {
-      if (el.filterMenu.open && !el.filterMenu.contains(ev.target)) el.filterMenu.open = false;
+      var t = ev.target; if (!t.closest(".fwrap")) pop(false); if (!t.closest(".amenu,[data-acct]")) acct(false);
+      var b = t.closest("button,[data-id],a"); if (!b) { if (t.id === "scrim") close(); return; } var d = b.dataset;
+      // Links zu Anhängen gelten eine Stunde
+      if (b.tagName === "A") { if (b.closest("#files") && !store.isDemo() && Date.now() - files.at > 55 * 6e4) { ev.preventDefault(); loadFiles(S.sel); toast("Links erneuert, bitte noch einmal antippen."); } return; }
+      if ("acct" in d) return acct($(".amenu").hidden); if (d.gate) return gate(d.gate); if ("reload" in d) return location.reload(); if ("retry" in d) return retry();
+      if ("resetDemo" in d) { acct(false); store.demoReset(); return toast("Die Demo steht wieder am Anfang."); } if ("logout" in d) { acct(false); return store.signOut().then(function () { gate("mail"); toast("Abgemeldet."); }).catch(trouble); }
+      if (d.more) { S.more[d.more] = !S.more[d.more]; $("#start").innerHTML = start(); mark(); var m = $('[data-more="' + d.more + '"]'); return m && m.focus({ preventScroll: true }); } if (d.applied) return change(d.applied, { status: "beworben" }, "Eingetragen: beworben.");
+      if (d.go) { if (S.sheet) hide(); if (map.state().picking) map.endPick(); else go(d.go); } else if ("new" in d) { form(); open("form"); requestAnimationFrame(function () { if (wide()) fv("name").focus(); }); } else if ("close" in d) close();
+      else if (b.classList.contains("fbtn")) pop($(".pop", bar).hidden); else if ("reset" in d) { S.lands.clear(); S.cats = new Set(Object.keys(CATS)); S.sts = new Set(Object.keys(ST)); render(); }
+      else if (d.pool) { S.pool = d.pool; if (S.sheet === "detail") hide(); if (d.pool !== "aktiv" && S.view === "cal") go("list"); else render(); }
+      else if (d.m) { var x = +d.m, mo = S.month; S.month = x ? new Date(S.month.getFullYear(), S.month.getMonth() + x, 1) : new Date(TODAY.getFullYear(), TODAY.getMonth(), 1); calendar(); mark(); $('[data-m="' + d.m + '"]').focus(); if (+mo !== +S.month) [".calhead h1", ".calbody"].forEach(function (q) { move($(q), from(S.month > mo ? 32 : -32, 0), 220); }); } else if ("plan" in d) { S.planned = !S.planned; calendar(); mark(); $("[data-plan]").focus(); }
+      else if (d.st) { if (S.sel && SO.normStatus(get(S.sel)) !== d.st) change(S.sel, { status: d.st }, "Status: " + ST[d.st]); } else if (d.hit) { var h = $(".hits").hits[d.hit]; setPos(h.lat, h.lon, town(h.address), (h.address || {}).country || ""); fv("where").value = ""; }
+      else if (d.a) action(d.a, b); else if (d.id) { var ln = b.classList.contains("pin") || b.closest(".cpop") ? null : lineOf(b.closest(".first") || b); map.closeGroup(); detail(d.id, false, ln); }
     });
-    // Sortierung
-    el.sort.addEventListener("change", function () { state.sort = this.value; renderList(); });
-
-    // Kategorie-Facette
-    el.catFilters.addEventListener("change", function (ev) {
-      var input = ev.target.closest("input[data-cat]"); if (!input) return;
-      if (input.checked) state.cats.add(input.dataset.cat);
-      else state.cats.delete(input.dataset.cat);
-      render();
+    document.addEventListener("change", function (ev) { if (ev.target.id === "file") { var f = ev.target.files[0]; ev.target.value = ""; upload(f); } else if (ev.target.closest(".cform")) csum(); });
+    document.addEventListener("submit", function (ev) { ev.preventDefault(); if (ev.target.closest("#gate")) signIn(ev.target); else save(); });
+    document.addEventListener("input", function (ev) {
+      var i = ev.target, k; if (i.type === "date") i.classList.toggle("nil", !i.value); if (i.type === "search") { S.q = i.value.trim().toLowerCase(); return render(); } if (!i.closest("#form")) return; if (i.id !== "f-where") S.dirty = true;
+      if (i.id === "f-contact_name") { k = people().find(function (p) { return p.contact_name === i.value; }); if (k) PF.forEach(function (f) { if (f[0] !== "last_contact") fv(f[0]).value = k[f[0]] || ""; }); }
+      else if (i.id === "f-where") { if (/goo\.gl|apple\.co\//i.test(i.value) || coords(i.value.trim()) && /[@=!]|\.\d{2,}$/.test(i.value.trim())) geo(); } else if (/^f-(city|country)$/.test(i.id)) { S.auto = !fv("city").value && !fv("country").value; pos(); } else if (/^f-(lat|lng)$/.test(i.id)) pos(); else if (i.closest(".cform")) csum();
     });
-    // Status-Facette (Mehrfachauswahl)
-    el.statusFilters.addEventListener("change", function (ev) {
-      var input = ev.target.closest("input[data-status]"); if (!input) return;
-      if (input.checked) state.statuses.add(input.dataset.status);
-      else state.statuses.delete(input.dataset.status);
-      render();
-    });
-    // Pool-Umschalter (Desktop)
-    el.archivToggle.addEventListener("click", function (ev) {
-      var b = ev.target.closest(".seg-btn"); if (!b) return;
-      setPool(b.dataset.pool);
-    });
-    // Add-Button (Desktop)
-    el.btnAddDesktop.addEventListener("click", function () { openForm(null); });
-    el.desktopViewSwitch.addEventListener("click", function (ev) {
-      var button = ev.target.closest("[data-view-target]");
-      if (!button) return;
-      setView(button.dataset.viewTarget);
-    });
-
-    // Kalender-Navigation und -Auswahl
-    el.calendarPrev.addEventListener("click", function () {
-      state.calendarDate = new Date(state.calendarDate.getFullYear(), state.calendarDate.getMonth() - 1, 1);
-      renderCalendar();
-    });
-    el.calendarNext.addEventListener("click", function () {
-      state.calendarDate = new Date(state.calendarDate.getFullYear(), state.calendarDate.getMonth() + 1, 1);
-      renderCalendar();
-    });
-    el.calendarToday.addEventListener("click", function () {
-      var now = new Date();
-      state.calendarDate = new Date(now.getFullYear(), now.getMonth(), 1);
-      renderCalendar();
-    });
-    el.calendarPlannedOnly.addEventListener("click", function () {
-      state.calendarPlannedOnly = !state.calendarPlannedOnly;
-      renderCalendar();
-    });
-    el.calendarGrid.addEventListener("click", function (ev) {
-      var eventButton = ev.target.closest(".calendar-event[data-id]");
-      if (eventButton) openDetail(eventButton.dataset.id);
-    });
-
-    // Deadline-Zeilen
-    el.deadlineTags.addEventListener("click", function (ev) {
-      var b = ev.target.closest(".deadline-row"); if (!b) return;
-      openDetail(b.dataset.id);
-    });
-
-    // Listenzeilen
-    el.rows.addEventListener("click", function (ev) {
-      var r = ev.target.closest(".row"); if (!r) return;
-      openDetail(r.dataset.id);
-    });
-    el.rows.addEventListener("keydown", function (ev) {
-      if (ev.key !== "Enter" && ev.key !== " ") return;
-      var r = ev.target.closest(".row"); if (!r) return;
-      ev.preventDefault();
-      openDetail(r.dataset.id);
-    });
-
-    // Mobile-Tabs
-    el.tabs.forEach(function (t) {
-      t.addEventListener("click", function () {
-        var tab = t.dataset.tab;
-        if (tab === "add") { openForm(null); return; }
-        if (tab === "map") { setView("map"); }
-        else if (tab === "list") { setPool("aktiv"); setView("list"); }
-        else if (tab === "calendar") { setView("calendar"); }
-      });
-    });
-
-    // Scrim + Schließen-Buttons
-    el.scrim.addEventListener("click", function () { if (state.openSheet) closeSheet(state.openSheet); });
-    document.querySelectorAll("[data-close]").forEach(function (b) {
-      b.addEventListener("click", function () { closeSheet(b.dataset.close); });
+    bar.addEventListener("change", function (ev) {
+      var i = ev.target; if (i.matches("select")) { S.sort = i.value; return render(); } if (!i.dataset.f) return; var s = { land: S.lands, cat: S.cats, st: S.sts }[i.dataset.f], v = i.value, f = i.dataset.f;
+      if (i.checked) s.add(v); else s.delete(v); render(); var n = $$('[data-f="' + f + '"]', bar).find(function (x) { return x.value === v; }); if (n) n.focus();
     });
     document.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape" && state.openSheet) closeSheet(state.openSheet);
-      else if (ev.key === "Escape" && el.filterMenu.open) el.filterMenu.open = false;
-      if (ev.key === "Tab" && state.openSheet) {
-        var activeSheet = state.openSheet === "form" ? el.form : el.detail;
-        if (activeSheet.getAttribute("aria-modal") !== "true") return;
-        var focusable = Array.prototype.slice.call(activeSheet.querySelectorAll(
-          'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        )).filter(function (node) { return node.offsetWidth > 0 || node.offsetHeight > 0; });
-        if (!focusable.length) return;
-        var first = focusable[0], last = focusable[focusable.length - 1];
-        if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
-        else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+      if (ev.key === "Escape") { if (!$(".pop", bar).hidden) { pop(false); $(".fbtn", bar).focus(); } else if (!$(".amenu").hidden) { acct(false); $("[data-acct]").focus(); } else if (S.sheet) close(); else if (map.state().picking) map.endPick(); else map.closeGroup(); }
+      if (ev.key === "Enter" && ev.target.id === "f-where") { ev.preventDefault(); geo(); }
+      if (ev.key === "Tab" && S.sheet && $("#" + S.sheet).getAttribute("aria-modal") === "true") {
+        var f = $$("button,a[href],input,select,textarea,summary", $("#" + S.sheet)).filter(function (n) { return n.offsetWidth && !n.disabled; }), a = f[0], z = f[f.length - 1];
+        if (ev.shiftKey && document.activeElement === a) { ev.preventDefault(); z.focus(); } else if (!ev.shiftKey && document.activeElement === z) { ev.preventDefault(); a.focus(); }
       }
     });
-
-    // Detail-Aktionen (Delegation)
-    el.detailBody.addEventListener("click", onDetailClick);
-    el.detailBody.addEventListener("change", function (ev) {
-      if (ev.target && ev.target.id === "attachInput") onUpload(ev.target);
-    });
-
-    // Formular
-    el.entryForm.addEventListener("submit", saveForm);
-    // Ortssuche: nur auf Enter (kein Formular-Submit) oder „Suchen"-Button.
-    el["f-geosearch"].addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter") { ev.preventDefault(); triggerGeoSearch(); }
-    });
-    el["f-geosearchBtn"].addEventListener("click", function () { triggerGeoSearch(); });
-    el["f-geosuggest"].addEventListener("click", function (ev) {
-      var b = ev.target.closest("button[data-i]"); if (!b) return;
-      pickGeoResult(parseInt(b.dataset.i, 10));
-    });
-    el["f-paste"].addEventListener("input", onPasteInput);
-    el["f-pickmap"].addEventListener("click", startPick);
-    el.pickDone.addEventListener("click", finishPick);
-
-    // Formular-Konflikt-Leiste (nur geteilter Modus)
-    if (el["f-conflict-reload"]) el["f-conflict-reload"].addEventListener("click", onConflictReload);
-    if (el["f-conflict-overwrite"]) el["f-conflict-overwrite"].addEventListener("click", onConflictOverwrite);
-
-    // Auth
-    el["auth-form"].addEventListener("submit", onAuthSend);
-    el["auth-verify"].addEventListener("click", onAuthVerify);
-    // Sekundär: Code-Eingabe (Fallback) aufklappen.
-    if (el["auth-code-toggle"]) el["auth-code-toggle"].addEventListener("click", function () {
-      if (!el["auth-code-fallback"]) return;
-      el["auth-code-fallback"].hidden = false;
-      el["auth-code-toggle"].hidden = true;
-      el["auth-code"].focus();
-    });
-    el["auth-back"].addEventListener("click", function () {
-      el["auth-step-code"].hidden = true;
-      el["auth-step-email"].hidden = false;
-      if (el["auth-code-fallback"]) el["auth-code-fallback"].hidden = true;
-      if (el["auth-code-toggle"]) el["auth-code-toggle"].hidden = false;
-      el["auth-code"].value = "";
-      setAuthMsg("");
-    });
-    el.btnLogout.addEventListener("click", async function () {
-      try {
-        await store.signOut();
-        SO.toast("Abgemeldet.", "ok");
-      } catch (e) {
-        SO.toast(e.message || "Abmelden fehlgeschlagen.", "error");
-      }
-    });
-
-    // Verbindungsfehler: „Erneut versuchen" lädt die Seite neu.
-    if (el.connRetry) el.connRetry.addEventListener("click", function () { location.reload(); });
-  }
-
-  async function onDetailClick(ev) {
-    var b = ev.target.closest("[data-act]"); if (!b) return;
-    var act = b.dataset.act;
-    var id = state.detailId;
-    var e = store.getById(id);
-    if (act === "status" && e) {
-      if (b.disabled) return;
-      // Statuswechsel-Buttons sperren, solange eine Statusänderung läuft.
-      var switchBtns = el.detailBody.querySelectorAll('.status-switch [data-act="status"]');
-      Array.prototype.forEach.call(switchBtns, function (x) { x.disabled = true; });
-      try {
-        // Auch dieser Schnellpfad gibt den aktuellen updated_at mit (Lost-Update-
-        // Schutz). Bei Konflikt NICHT überschreiben: melden + neu laden.
-        await store.update(id, { status: b.dataset.status }, e.updated_at || null);
-        refreshDetailIfOpen(); // rendert die Buttons neu (wieder aktiv)
-      } catch (err) {
-        if (err && err.conflict) {
-          SO.toast("Von der anderen Person geändert — aktualisiert", "error");
-          try { await store.refetch(); } catch (_) {}
-          refreshDetailIfOpen(); // rendert frische Werte + wieder aktive Buttons
-        } else {
-          SO.toast(err.message, "error");
-          Array.prototype.forEach.call(switchBtns, function (x) { x.disabled = false; });
-        }
-      }
-    } else if (act === "save-visit" && e) {
-      var visitStartField = $("visitStart");
-      var visitEndField = $("visitEnd");
-      var visitStart = visitStartField ? visitStartField.value : "";
-      var visitEnd = visitEndField ? visitEndField.value : "";
-      if (!SO.parseDate(visitStart)) {
-        SO.toast("Bitte den ersten Besuchstag wählen.", "error");
-        if (visitStartField) visitStartField.focus();
-        return;
-      }
-      if (!visitEnd) visitEnd = visitStart;
-      if (!SO.parseDate(visitEnd) || visitEnd < visitStart) {
-        SO.toast("Der letzte Besuchstag darf nicht vor dem ersten liegen.", "error");
-        if (visitEndField) visitEndField.focus();
-        return;
-      }
-      b.disabled = true;
-      try {
-        await store.update(id, { visit_start: visitStart, visit_end: visitEnd }, e.updated_at || null);
-        SO.toast("Besuch im Kalender markiert.", "ok");
-        refreshDetailIfOpen();
-      } catch (visitErr) {
-        if (visitErr && visitErr.conflict) {
-          SO.toast("Von der anderen Person geändert — Besuch nicht gespeichert", "error");
-          try { await store.refetch(); } catch (_) {}
-          refreshDetailIfOpen();
-        } else {
-          SO.toast(visitErr.message || "Besuch konnte nicht gespeichert werden.", "error");
-          b.disabled = false;
-        }
-      }
-    } else if (act === "clear-visit" && e) {
-      if (b.disabled) return;
-      b.disabled = true;
-      try {
-        await store.update(id, { visit_start: null, visit_end: null }, e.updated_at || null);
-        SO.toast("Besuchsplan entfernt.", "ok");
-        refreshDetailIfOpen();
-      } catch (clearErr) {
-        if (clearErr && clearErr.conflict) {
-          SO.toast("Von der anderen Person geändert — aktualisiert", "error");
-          try { await store.refetch(); } catch (_) {}
-          refreshDetailIfOpen();
-        } else {
-          SO.toast(clearErr.message || "Besuchsplan konnte nicht entfernt werden.", "error");
-          b.disabled = false;
-        }
-      }
-    } else if (act === "save-note" && e) {
-      var noteField = $("quickNote");
-      if (!noteField || b.disabled) return;
-      b.disabled = true;
-      try {
-        await store.update(id, { note: noteField.value.trim() }, e.updated_at || null);
-        SO.toast("Notiz gespeichert.", "ok");
-        refreshDetailIfOpen();
-      } catch (err) {
-        if (err && err.conflict) {
-          SO.toast("Von der anderen Person geändert — Notiz nicht gespeichert", "error");
-          try { await store.refetch(); } catch (_) {}
-          refreshDetailIfOpen();
-        } else {
-          SO.toast(err.message || "Notiz konnte nicht gespeichert werden.", "error");
-          b.disabled = false;
-        }
-      }
-    } else if (act === "adopt" && e && e.is_suggestion && !e.archived) {
-      if (b.disabled) return;
-      b.disabled = true;
-      try {
-        // Vorschläge sind normale Einträge mit einem Flag. Der Versionsstempel
-        // verhindert, dass eine parallel bearbeitete Recherche still übernommen
-        // wird. Nach Erfolg verschwindet sie aus der aktuellen Warteschlange.
-        await store.update(id, { is_suggestion: false }, e.updated_at || null);
-        SO.toast("Übernommen – jetzt unter Aktiv.", "ok");
-        closeSheet("detail");
-      } catch (err) {
-        if (err && err.conflict) {
-          SO.toast("Von der anderen Person geändert — aktualisiert", "error");
-          try { await store.refetch(); } catch (_) {}
-          refreshDetailIfOpen();
-        } else {
-          SO.toast(err.message || "Übernehmen fehlgeschlagen.", "error");
-          b.disabled = false;
-        }
-      }
-    } else if (act === "edit" && e) {
-      openForm(e);
-    } else if (act === "editpos" && e) {
-      // Direkt in den Bearbeiten-Modus MIT aktivem Pick-Modus springen:
-      // fillForm setzt Bearbeitungs-Zustand + Koordinaten (ohne das Sheet zu
-      // öffnen — sonst würde ein noch ausstehender openSheet-rAF das Formular
-      // gleich wieder über die Karte legen), das offene Detail-Sheet schließen,
-      // dann direkt in den Karten-Pick-Modus. „Fertig" öffnet das Formular mit
-      // der neuen Position zum Speichern.
-      fillForm(e);
-      closeSheet("detail");
-      startPick();
-    } else if (act === "archive" && e) {
-      // wasArchived VOR dem await festhalten: im Demo-Modus mutiert setArchived
-      // das Objekt in place, sonst wäre die Meldung invertiert.
-      var wasArchived = e.archived;
-      try {
-        // setArchived gibt intern den aktuellen updated_at mit (Lost-Update-Schutz).
-        await store.setArchived(id, !wasArchived);
-        var archiveMessage = wasArchived ?
-          (e.is_suggestion ? "Zurück zu den Vorschlägen." : "Wiederhergestellt.") :
-          (e.is_suggestion ? "Vorschlag verworfen." : "Archiviert.");
-        SO.toast(archiveMessage, "ok");
-        closeSheet("detail");
-      } catch (err) {
-        if (err && err.conflict) {
-          // Fremdänderung: nichts überschreiben, Ansicht auffrischen, offen lassen.
-          SO.toast("Von der anderen Person geändert — aktualisiert", "error");
-          try { await store.refetch(); } catch (_) {}
-        } else {
-          SO.toast(err.message, "error");
-        }
-      }
-    } else if (act === "delete" && e) {
-      if (!confirm("„" + e.name + "“ endgültig löschen?")) return;
-      try {
-        var removed = await store.remove(id, e.updated_at || null);
-        closeSheet("detail");
-        if (removed && removed.cleanupWarning) SO.toast("Eintrag gelöscht. " + removed.cleanupWarning, "error");
-        else SO.toast("Gelöscht.", "ok");
-      } catch (err) {
-        if (err && err.conflict) {
-          SO.toast("Von der anderen Person geändert — nicht gelöscht", "error");
-          try { await store.refetch(); } catch (_) {}
-          refreshDetailIfOpen();
-        } else {
-          SO.toast(err.message, "error");
-        }
-      }
-    } else if (act === "att-open") {
-      var att = detailAtts[b.dataset.id];
-      if (att) {
-        try { var url = await store.signedUrl(att.path); window.open(url, "_blank", "noopener"); }
-        catch (err) { SO.toast(err.message, "error"); }
-      }
-    } else if (act === "att-del") {
-      var a2 = detailAtts[b.dataset.id];
-      if (a2 && confirm("Anhang löschen?")) {
-        try { await store.removeAttachment(a2); loadAttachments(state.detailId); }
-        catch (err) { SO.toast(err.message, "error"); }
-      }
-    }
-  }
-
-  async function onUpload(input) {
-    var file = input.files && input.files[0];
-    if (!file) return;
-    if (file.size > 10 * 1024 * 1024) { SO.toast("Datei zu groß (max. 10 MB).", "error"); input.value = ""; return; }
-    try {
-      await store.uploadAttachment(state.detailId, file);
-      SO.toast("Hochgeladen.", "ok");
-      loadAttachments(state.detailId);
-    } catch (e) {
-      SO.toast(e.message || "Upload fehlgeschlagen.", "error");
-    } finally { input.value = ""; }
-  }
-
-  // ---------- Auth-Handler ----------
-  function setAuthMsg(msg, kind) {
-    el["auth-msg"].textContent = msg || "";
-    el["auth-msg"].className = "auth-msg" + (kind ? " is-" + kind : "");
-  }
-  async function onAuthSend(ev) {
-    ev.preventDefault();
-    var email = el["auth-email"].value.trim().toLowerCase();
-    if (!email) return;
-    el["auth-send"].disabled = true;
-    setAuthMsg("Anmelde-Link wird gesendet…");
-    try {
-      await store.sendOtp(email);
-      el["auth-step-email"].hidden = true;
-      el["auth-step-code"].hidden = false;
-      // Code-Fallback beim (erneuten) Senden wieder einklappen.
-      if (el["auth-code-fallback"]) el["auth-code-fallback"].hidden = true;
-      if (el["auth-code-toggle"]) el["auth-code-toggle"].hidden = false;
-      // textContent (kein innerHTML) — die E-Mail bleibt so unschädlich.
-      el["auth-sent-text"].textContent =
-        "Wir haben dir einen Anmelde-Link an " + email + " geschickt. " +
-        "Öffne die Mail auf DIESEM Gerät und klicke den Link — du wirst automatisch angemeldet.";
-      setAuthMsg("");
-    } catch (e) {
-      setAuthMsg(e.message || "Senden fehlgeschlagen.", "error");
-    } finally { el["auth-send"].disabled = false; }
-  }
-  async function onAuthVerify() {
-    var email = el["auth-email"].value.trim().toLowerCase();
-    var code = el["auth-code"].value.trim();
-    if (!code) return;
-    el["auth-verify"].disabled = true;
-    setAuthMsg("Wird geprüft…");
-    try {
-      await store.verifyOtp(email, code);
-      setAuthMsg("");
-      // onAuthChange übernimmt den Rest
-    } catch (e) {
-      setAuthMsg(e.message || "Anmeldung fehlgeschlagen.", "error");
-    } finally { el["auth-verify"].disabled = false; }
-  }
-
-  // ============================================================================
-  //  Reaktion auf Datenänderungen
-  // ============================================================================
-  function onDataChange() {
-    if (!el.app.hidden) { render(); refreshDetailIfOpen(); }
+    var rt, seen = Date.now(); addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { if (!$("#app").hidden) { if (S.sheet) { var m = S.sheet === "form" || !wide(); $("#" + S.sheet).setAttribute("aria-modal", m); $("#scrim").hidden = !m; $("#app").inert = m; $("#app").classList.toggle("beside", !m); } go(S.view); } }, 80); });
+    // Zurück in der App oder wieder am Netz: neuen Stand holen, auch wenn die Live-Verbindung schlief
+    addEventListener("online", retry); document.addEventListener("visibilitychange", function () { if (document.hidden) { seen = Date.now(); return; } if (store.isDemo() || !store.user) return; if (iso(TODAY) !== iso(SO.today())) render(); if (!store.online) retry(); else if (Date.now() - seen > 3e4) store.refetchSoon(); });
+    addEventListener("beforeunload", function (ev) { if (S.dirty) ev.preventDefault(); });
   }
 
   // ============================================================================
   //  Start
   // ============================================================================
-  async function init() {
-    cacheDom();
-    // Sheets/Scrim aus dem Fluss nehmen (Animation statt display:none)
-    el.detail.hidden = true; el.form.hidden = true; el.scrim.hidden = true;
-    el["f-pastehint"].textContent = defaultPasteHint;
-    wire();
-    store.subscribeChange(onDataChange);
-    store.onAuthChange(onAuthChange);
-    // Fatale Fehler nach Init (z.B. OTP-Login scheitert am Netz): blockieren,
-    // gleiche Behandlung wie Init-Fehler.
-    store.onFatal(function (e) {
-      showConnectionError(e && e.kind === "config" ? "config" : "connection");
-    });
-
-    try {
-      await store.init();
-    } catch (e) {
-      // Config-Fehler zeigen die Config-Variante; JEDER andere Init-Fehler ist
-      // ein Verbindungsfehler und blockiert — niemals weiter in App/Login.
-      if (e && e.kind === "config") { showConnectionError("config"); return; }
-      showConnectionError("connection");
-      return;
-    }
-
-    if (store.isDemo()) {
-      el.auth.hidden = true;
-      showApp();
-    } else {
-      onAuthChange();
-    }
+  async function boot() {
+    build(); wire(); store.subscribeChange(onChange); store.onAuthChange(onAuth);
+    store.onFatal(function (e) { if (store.at) renderState(); else gate(e.kind === "config" ? "config" : "off"); });
+    connecting = true; try { await store.init(showApp); } catch (e) { connecting = false; return gate(e.kind === "config" ? "config" : "off"); }
+    connecting = false; if (store.isDemo() || store.user && store.at) { showApp(); renderState(); } else if (!store.user && $("#gate").hidden) onAuth();
+    if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(function () { /* geht auch ohne */ });
   }
-
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
-  else init();
-
+  // Für die Prüfungen (scripts/ui-test.js)
+  SO.app = { S: S, get: get, data: data, list: list, todo: todo, agenda: agenda, check: check, lacks: lacks, level: level, days: days, iso: iso, add: add, ics: ics, plain: plain, reach: reach, render: render, go: go, detail: detail, close: hide, gate: gate, clash: clash, upload: upload, coords: coords, map: function () { return map; }, busy: function () { return busy; } };
+  boot();
 })(window.SO);
