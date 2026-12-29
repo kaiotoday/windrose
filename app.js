@@ -129,6 +129,14 @@
       covers: function () { return S.sheet === "detail"; }, picked: function () { open("form"); S.dirty = true; } });
   }
 
+  // Der Filter in Worten, damit niemand rätselt, warum etwas fehlt
+  function words(names, all) {
+    var l = []; if (S.lands.size) l.push(Array.from(S.lands).map(function (x) { return names[x]; }).join(", "));
+    if (S.cats.size < 4) l.push(Object.keys(CATS).filter(function (c) { return S.cats.has(c); }).map(function (c) { return CATS[c]; }).join(", ") || "keine Art");
+    var on = all.filter(function (s) { return S.sts.has(s); }), off = all.filter(function (s) { return !S.sts.has(s); });
+    if (off.length) l.push(!on.length ? "kein Status" : off.length < on.length ? "ohne " + off.map(function (s) { return ST[s]; }).join(", ") : on.map(function (s) { return ST[s]; }).join(", "));
+    return l.length ? ": " + l.join("; ") : "";
+  }
   function renderBar() {
     var pool = data().filter(function (e) { return inPool(e); }), n = list().length, all = ["offen", "beworben", "wartet", "verpasst"].concat(results()), names = {};
     pool.forEach(function (e) { if (land(e) && !names[land(e)]) names[land(e)] = String(e.country).trim(); });
@@ -137,7 +145,7 @@
     $(".fnum", bar).textContent = act; $(".fnum", bar).hidden = !act; $(".fbtn", bar).classList.toggle("on", !!act);
     $(".seg b", bar).textContent = data().filter(function (e) { return inPool(e, "vorschlag"); }).length;
     $$(".seg button", bar).forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.pool === S.pool); });
-    $(".count", bar).textContent = many(n, "Eintrag", "Einträge"); $(".sort select", bar).value = S.sort;
+    $(".count", bar).textContent = many(n, "Eintrag", "Einträge") + words(names, all); $(".sort select", bar).value = S.sort;
     function C(f) { return pool.filter(f).length; }
     function opt(t, v, label, on, c) { return '<label><input type="checkbox" data-f="' + t + '" value="' + esc(v) + '"' + (on ? " checked" : "") + "><span>" + label + "</span><i>" + c + "</i></label>"; }
     function so(s) { return opt("st", s, glyph(s) + ST[s], S.sts.has(s), C(function (e) { return status(e) === s; })); }
@@ -457,7 +465,7 @@
     var m = $(".amenu"); if (!m) return; m.hidden = !on; $("[data-acct]").setAttribute("aria-expanded", !!on); if (!on) return;
     m.innerHTML = store.isDemo() ? "<p>Erfundene Beispiele. Änderungen bleiben nur in diesem Browser.</p><button data-reset-demo>Demo zurücksetzen</button>" : "<p>Angemeldet als</p><strong>" + esc(store.user && store.user.email) + "</strong><p>Stand " + esc(since(store.at)) + "</p><button data-logout>Abmelden</button>"; $("button", m).focus();
   }
-  var mailTo = "";
+  var mailTo = "", badLink = /error_description=|error_code=/.test(location.hash);
   function gate(k, note) {
     var g = $("#gate"), code = (window.STANDORT_CONFIG || {}).emailCode === true; acct(false); $("#load") && $("#load").remove();
     if (!k) { g.hidden = true; g.innerHTML = ""; $("#app").hidden = false; return; }
@@ -473,12 +481,12 @@
     function say(t) { er.hidden = !t; er.textContent = t; } if (k === "mail" && !/^\S+@\S+\.\S+$/.test(v)) return say("Bitte eine gültige E-Mail-Adresse eingeben."); if (k === "sent" && !v) return say("Bitte den Code eingeben.");
     say(""); b.disabled = true; try { if (k === "mail") { await store.sendOtp(v); mailTo = v; gate("sent"); } else await store.verifyOtp(mailTo, v); } catch (x) { say(x.message || "Das ging nicht."); } finally { b.disabled = false; }
   }
-  function showApp() { if ($("#load")) $("#load").remove(); cleanAddress(); if ($("#app").hidden || !$("#gate").hidden) { gate(""); go(S.view); } }
-  // Nach dem Anmelde-Link steht der Schlüssel in der Adresse: weg damit.
+  function showApp() { if ($("#load")) $("#load").remove(); if (store.isDemo() || store.online) cleanAddress(); if ($("#app").hidden || !$("#gate").hidden) { gate(""); go(S.view); } }
+  // Nach dem Anmelde-Link steht der Schlüssel in der Adresse: weg damit, aber erst, wenn die Anmeldung ihn gelesen hat.
   function cleanAddress() { if (/access_token=|refresh_token=|error_description=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search); }
   function onAuth() {
     if (store.isDemo()) return; if (store.user) { if (store.at) showApp(); return; }
-    var no = store.notAllowed; store.notAllowed = false; if (no || $("#gate").hidden || $("#gate form").dataset.k === "off") gate("mail", no ? "Diese E-Mail ist nicht freigeschaltet." : "");
+    var no = store.notAllowed; store.notAllowed = false; if (no || $("#gate").hidden || $("#gate form").dataset.k === "off") { gate("mail", no ? "Diese E-Mail ist nicht freigeschaltet." : badLink ? "Dieser Anmelde-Link gilt nicht mehr. Bitte einen neuen senden." : ""); badLink = false; cleanAddress(); }
   }
   async function retry() { if (connecting || store.isDemo() || !store.supabase) return; connecting = true; renderState(); try { await store.connect(); } catch (e) { /* der Hinweis bleibt stehen */ } connecting = false; if (!$("#app").hidden) renderState(); }
   function onChange() {

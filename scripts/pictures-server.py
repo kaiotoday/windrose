@@ -29,12 +29,12 @@ if(t){var mm=window.matchMedia.bind(window);window.matchMedia=function(s){return
 var f=window.fetch.bind(window),P=[{display_name:"Paris, Frankreich",lat:"48.8566",lon:"2.3522",address:{city:"Paris",country:"Frankreich"}},{display_name:"Paris, Texas",lat:"33.66",lon:"-95.55",address:{city:"Paris",country:"USA"}}];window.wrAsked=[];
 window.fetch=function(u,o){if(typeof u!=="string")return f(u,o);if(u.indexOf("nominatim")>=0){wrAsked.push(u);return Promise.resolve({ok:true,json:function(){return Promise.resolve(u.indexOf("/reverse")>=0?{address:{town:"Zürich",country:"Schweiz"}}:/q=Nirgendwo/.test(u)?[]:P)}})}
 if(u.indexOf("nirgends.example.org")>=0)return window.wrServer.down?Promise.reject(new TypeError("Failed to fetch")):Promise.resolve({status:200});return f(u,o)};
-if(db){window.wrDb=db;if(db!=="out")localStorage.setItem("sb-x-auth-token","{}")}})();</script>"""
+if(db){window.wrDb=db;if(q.get("link"))location.hash=db==="out"?"error=access_denied&error_code=otp_expired&error_description=x":"access_token=nur-attrappe&refresh_token=x";if(db!=="out")localStorage.setItem("sb-x-auth-token","{}")}})();</script>"""
 FAKE = """;(function(){var neu=["organiser","contact_name","contact_role","contact_email","contact_phone","contact_lang","contact_note","last_contact","website","answer_by","pay_by","setup_at","cost_items","currency"],alt=window.wrDb==="old";
 var rows=window.STANDORT_SEED.map(function(e,i){var r=Object.assign({},e,{updated_at:"t"+i});if(alt)neu.forEach(function(k){delete r[k]});if(i<3){r.contact="Mira Seefeld, stand@example.org, +49 30 0000 0101";r.cost="180 Euro Standgebühr"}if(alt&&r.status==="warteliste")r.status="wartet";return r});
 var s=window.wrServer=window.wrFake({rows:rows,fields:!alt,waitlist:!alt,stamp:100,down:window.wrDb==="off",session:window.wrDb==="out"?null:{user:{email:"wer@example.org"}}});
-if(window.wrDb==="off")localStorage.setItem("windrose-last",JSON.stringify({at:new Date(Date.now()-9e6).toISOString(),fields:true,mail:"wer@example.org",entries:rows}));
-s.client.auth.signInWithOtp=function(o){s.mail=o;return Promise.resolve({})};window.supabase={createClient:function(){return s.client}}})();"""
+if(window.wrDb==="off"||window.wrDb==="new")localStorage.setItem("windrose-last",JSON.stringify({at:new Date(Date.now()-9e6).toISOString(),fields:true,mail:"wer@example.org",entries:rows}));
+s.client.auth.signInWithOtp=function(o){s.mail=o;return Promise.resolve({})};window.supabase={createClient:function(){s.sawHash=/access_token/.test(location.hash);return s.client}}})();"""
 DRIVER = """<script>
 (function(){var steps=(new URLSearchParams(location.search).get("do")||"").split(",").filter(Boolean);
 function c(q){var n=[].find.call(document.querySelectorAll(q),function(x){return x.offsetWidth});if(n)n.click();else window.__report("ERROR","missing "+q)}

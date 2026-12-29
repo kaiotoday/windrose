@@ -14,6 +14,7 @@ setTimeout(async function () {
   try {
     if (db === "out") {
       ok("signed out: sign-in, no entries", await until(function () { return shown("#g-mail"); }) && !shown("#app") && !st.list().length); ok("loading screen gone", !$("#load"));
+      if (q.get("link")) { ok("old sign-in link is explained", /gilt nicht mehr/.test($("#gate .err").textContent)); ok("key gone from the address", !location.hash); }
       set("#g-mail", "Wer@Example.org "); click("#gate .btn.main"); await until(function () { return /Postfach/.test($("#gate").textContent); }); ok("link sent to the address in small letters", srv.mail.email === "wer@example.org" && srv.mail.options.shouldCreateUser === false); ok("no code field, the mail has none", !$("#g-code"));
       srv.session = { user: { email: "wer@example.org" } }; srv.auth("SIGNED_IN", srv.session); ok("signed in: app with entries", await until(function () { return shown("#app"); }) && all("#start [data-id]").length > 10 && $("#gate").hidden);
       click("[data-acct]"); ok("account shows the mail", /wer@example\.org/.test($(".amenu").textContent)); click("[data-logout]"); ok("signed out again", await until(function () { return shown("#g-mail"); }) && !st.list().length && !localStorage.getItem("windrose-last"));
@@ -23,7 +24,7 @@ setTimeout(async function () {
       W.detail("demo-01"); await wait(); click('[data-st="beworben"]'); await idle(); ok("no net: change refused in words", /Keine Verbindung/.test($(".toast").textContent) && W.get("demo-01").status === "offen" && $('[data-st="offen"]').getAttribute("aria-pressed") === "true");
       $("#note").value = "Angefangen"; srv.down = false; click("[data-retry]"); ok("back online", await until(function () { return st.online; }) && $(".offline").hidden); ok("started note survives", $("#note").value === "Angefangen"); click('[data-a="note"]'); await idle(); ok("then it saves", srv.rows[0].note === "Angefangen");
     } else {
-      ok("entries are there", await until(function () { return shown("#app"); }) && st.online && $(".offline").hidden && all("#start [data-id]").length > 10); ok("fields known: " + st.fields, st.fields === (db === "new"));
+      ok("entries are there", await until(function () { return shown("#app"); }) && st.online && $(".offline").hidden && all("#start [data-id]").length > 10); ok("sign-in key read, then gone from the address", !location.hash && (!q.get("link") || srv.sawHash)); ok("fields known: " + st.fields, st.fields === (db === "new"));
       W.detail("demo-01"); await wait(60); ok("old contact text readable", /Mira Seefeld, stand@example\.org/.test($(".who").textContent) && !!$('.who a[href="mailto:stand@example.org"]') && !!$('.who a[href^="tel:+4930"]')); ok("old cost text readable", /180 Euro/.test($("#detail").textContent));
       if (db === "old") {
         ok("no waiting list yet", !$('[data-st="warteliste"]')); click('.who [data-a="who"]'); await wait(60); ok("only fields the database knows", !$("#f-contact_name") && !$("#f-pay_by") && !!$("#f-contact") && !!$("#f-cost") && document.activeElement.id === "f-contact");

@@ -52,8 +52,8 @@ else
   phone() { echo "/phones?u=/app/?$(echo "$1&hold=30000&run=$2" | sed 's/&/%26/g')"; }
   one ui-hell "/app/?test=ui&theme=light" & a=$!; one ui-dunkel "/app/?test=ui&theme=dark" & b=$!; wait $a $b
   one handy-hell "$(phone 'test=ui&theme=light' handy-hell)" & a=$!; one handy-dunkel "$(phone 'test=ui&theme=dark' handy-dunkel)" & b=$!; wait $a $b
-  one db-new "/app/?test=db&db=new" & a=$!; one db-old "/app/?test=db&db=old" & b=$!; wait $a $b
-  one db-out "/app/?test=db&db=out" & a=$!; one db-off "/app/?test=db&db=off" & b=$!; wait $a $b
+  one db-new "/app/?test=db&db=new&link=1" & a=$!; one db-old "/app/?test=db&db=old" & b=$!; wait $a $b
+  one db-out "/app/?test=db&db=out&link=1" & a=$!; one db-off "/app/?test=db&db=off" & b=$!; wait $a $b
   grep -E "^(TEST|ERROR)" "$T/log"; [ -f "$T/none" ] && cat "$T/none"
   n=$(grep -c "^TEST" "$T/log"); [ "$n" -ge 8 ] || fail "nur $n von 8 Browserprüfungen haben geantwortet (ist ein Workbench-Fenster offen?)"
   grep -E "^TEST" "$T/log" | grep -vq ", 0 bad" && fail "Klickprüfung"; grep -q "^ERROR" "$T/log" && fail "Fehler in der Konsole"
