@@ -149,6 +149,7 @@ window.SO = window.SO || {};
     function size() { var r = box.getBoundingClientRect(); if (!r.width) return; w0 = r.width; h0 = r.height; if (gl) gl.resize(); if (!fitted) fit(es); clamp(); draw(); }
 
     // ---------- Finger, Maus, Tasten ----------
+    var before = null; // Ausschnitt vor dem Setzen eines Punktes, danach geht es dorthin zurück
     var ptr = {}, moved = 0, last = null, drag = false;
     function at(ev) { var r = box.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }
     function setPick(x, y) { pick = [unY((y - h0 / 2) / z + cy), unX((x - w0 / 2) / z + cx)]; draw(); if (onPick) onPick(pick[0], pick[1]); }
@@ -185,12 +186,12 @@ window.SO = window.SO || {};
       var nb = cpop.querySelector("[data-near]"); if (nb) nb.onclick = function (e) { e.stopPropagation(); cpop.hidden = true; fit(l, 2000); };
       cpop.querySelector("button").focus({ preventScroll: true });
     }
-    function endPick() { onPick = null; $(".pickbar").hidden = true; box.classList.remove("picking"); pick = null; draw(); W.picked(); }
+    function endPick() { onPick = null; if (before) { cx = before[0]; cy = before[1]; z = before[2]; before = null; clamp(); } else fit(es); $(".pickbar").hidden = true; box.classList.remove("picking"); pick = null; draw(); W.picked(); }
 
     return {
       pins: function (l) { es = l.filter(hasPos); cpop.hidden = true; draw(); }, size: size, draw: draw, state: function () { return { z: z, streets: streets, picking: !!onPick }; },
       closeGroup: function () { var o = !cpop.hidden; cpop.hidden = true; return o; },
-      pick: function (cb, init) { onPick = cb; pick = init; $(".pickbar").hidden = false; box.classList.add("picking"); size(); if (init) fly(X(init[1]), Y(init[0]), Math.max(z, 600)); else draw(); },
+      pick: function (cb, init) { var known = fitted; size(); before = known ? [cx, cy, z] : null; onPick = cb; pick = init; $(".pickbar").hidden = false; box.classList.add("picking"); size(); if (init) fly(X(init[1]), Y(init[0]), Math.max(z, 600)); else draw(); },
       endPick: endPick,
       // Auf den Eintrag zufliegen, auf dem Computer neben das offene Blatt
       show: function (e) { if (!w0 || !box.offsetWidth || !hasPos(e)) return draw(); var nz = Math.max(z, 5), o = innerWidth >= 900 && W.covers() ? 220 / nz : 0; fly(X(e.lng) + o, Y(e.lat), nz); }
