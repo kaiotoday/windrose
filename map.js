@@ -34,7 +34,7 @@ window.SO = window.SO || {};
 
   SO.makeMap = function (box, W) {
     var S = W.S, esc = W.esc, dark = matchMedia("(prefers-color-scheme: dark)");
-    var cx = 420, cy = 480, z = 1, es = [], w0 = 0, h0 = 0, fitted = false, pick = null, onPick = null, raf = 0;
+    var cx = 420, cy = 480, z = 1, es = [], w0 = 0, h0 = 0, fitted = false, pick = null, onPick = null, raf = 0, keyBox = null;
     var d = M.land.join("");
     box.innerHTML = '<div class="streets"></div><svg class="world" aria-hidden="true"><g><path class="shore" d="' + d + '"/><path class="land" d="' + d + '"/><path class="edge" fill-rule="evenodd" d="M-9000-9000H9000V9000H-9000zM1 1V' + (M.h - 1) + "H" + (M.w - 1) + 'V1z"/></g><path class="route"/></svg><div class="names" aria-hidden="true"></div>' + KEY +
       '<div class="pins"></div><p class="credit" hidden>' + CREDIT + '</p><p class="mnote" role="status" hidden>Die Strassen laden gerade nicht. Einträge und Umrisse bleiben.</p>' +
@@ -149,6 +149,7 @@ window.SO = window.SO || {};
       if (!near) g.setAttribute("transform", "translate(" + (w0 / 2 - cx * z).toFixed(2) + " " + (h0 / 2 - cy * z).toFixed(2) + ") scale(" + z.toFixed(4) + ")");
       var cl = clusters(), at = {}; cl.forEach(function (c) { c.p = P(c.x, c.y); c.es.forEach(function (e) { at[e.id] = c; }); });
       var taken = cl.map(function (c) { return [c.p[0] - c.r, c.p[1] - c.r, c.p[0] + c.r, c.p[1] + c.r]; });
+      if (keyBox) taken.push(keyBox); // Namen nicht unter die Legende
       function free(q, own) { return q[0] > 4 && q[2] < w0 - 4 && !taken.some(function (t, j) { return j !== own && t[0] < q[2] && t[2] > q[0] && t[1] < q[3] && t[3] > q[1]; }); }
       var held = pins.contains(document.activeElement) ? document.activeElement.dataset.id || document.activeElement.dataset.c : "";
       pins.innerHTML = cl.map(function (c, k) {
@@ -171,7 +172,7 @@ window.SO = window.SO || {};
       var way = W.trips().filter(hasPos).map(function (e) { var p = at[e.id] ? at[e.id].p : P(X(e.lng), Y(e.lat)); return p[0].toFixed(1) + " " + p[1].toFixed(1); }).filter(function (p, i, l) { return p !== l[i - 1]; });
       drawRoute(way.length > 1 ? "M" + way.join("L") : ""); W.mark();
     }
-    function size() { var r = box.getBoundingClientRect(); if (!r.width) return; w0 = r.width; h0 = r.height; if (gl) gl.resize(); if (!fitted) { intro = performance.now(); fit(es); } clamp(); draw(); }
+    function size() { var r = box.getBoundingClientRect(); if (!r.width) return; w0 = r.width; h0 = r.height; var kb = $(".mkey"); keyBox = kb.offsetWidth ? [0, 0, kb.offsetLeft + kb.offsetWidth, kb.offsetTop + kb.offsetHeight] : null; if (gl) gl.resize(); if (!fitted) { intro = performance.now(); fit(es); } clamp(); draw(); }
 
     // ---------- Finger, Maus, Tasten ----------
     var before = null; // Ausschnitt vor dem Setzen eines Punktes, danach geht es dorthin zurück

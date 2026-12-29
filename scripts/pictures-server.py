@@ -7,6 +7,7 @@ Aufruf: pictures-server.py <port> <Entwurfsordner> <Protokolldatei>
   /app/?db=new|old|out|off dieselbe App gegen eine Attrappe der Datenbank: mit neuen Feldern, ohne, abgemeldet, ohne Netz
   /app/?move=1             mit Bewegung; sonst meldet der Browser "weniger Bewegung" und alles steht still
   /app/?move=1&at=120      nach dem letzten Schritt jede Bewegung bei 120 ms anhalten (Bild aus der Mitte)
+  /app/?many=600           so viele erfundene Einträge statt der 30 aus der Demo (scripts/many-test.js misst, wie flink es bleibt)
   /drafts/a.html           ein Entwurf
   /phones?u=..&u=..        bis zu drei Seiten nebeneinander, je 390 x 844
 config.js wird immer ersetzt: nie eine Anmeldung, nie echte Einträge."""
@@ -39,6 +40,10 @@ var rows=window.STANDORT_SEED.map(function(e,i){var r=Object.assign({},e,{update
 var s=window.wrServer=window.wrFake({rows:rows,fields:!alt,waitlist:!alt,stamp:100,down:window.wrDb==="off",session:window.wrDb==="out"?null:{user:{email:"wer@example.org"}}});
 if(window.wrDb==="off"||window.wrDb==="new")localStorage.setItem("windrose-last",JSON.stringify({at:new Date(Date.now()-9e6).toISOString(),fields:true,mail:"wer@example.org",entries:rows}));
 s.client.auth.signInWithOtp=function(o){s.mail=o;return Promise.resolve({})};window.supabase={createClient:function(){s.sawHash=/access_token/.test(location.hash);return s.client}}})();"""
+# Viele Einträge: verteilt über Europa, Häufung in den Städten, Fristen über zwei Jahre, manches fehlt
+MANY = """;(function(n){var L=window.STANDORT_SEED,base=L.slice(),r=7;function z(){r=(r*16807)%2147483647;return r/2147483647}function d(k){var x=new Date();x.setHours(12,0,0,0);x.setDate(x.getDate()+k);return x.toISOString().slice(0,10)}
+for(var i=base.length;i<n;i++){var b=base[i%base.length],dl=Math.floor(z()*700)-120,st=["offen","offen","offen","offen","beworben","wartet","zugesagt","abgesagt"][Math.floor(z()*8)],far=z()<0.6;
+L.push(Object.assign({},b,{id:"viel-"+i,slug:"viel-"+i,name:b.name+" "+(i+1),lat:+(far?38+z()*20:b.lat+z()*0.3).toFixed(4),lng:+(far?-6+z()*26:b.lng+z()*0.3).toFixed(4),deadline:z()<0.35?null:d(dl),event_start:z()<0.2?null:d(dl+60),event_end:null,status:st,is_suggestion:z()<0.3,archived:z()<0.05,visit_start:null,visit_end:null}))}})(ANZAHL);"""
 DRIVER = """<script>
 (function(){var steps=(new URLSearchParams(location.search).get("do")||"").split(",").filter(Boolean);
 function c(q){var n=[].find.call(document.querySelectorAll(q),function(x){return x.offsetWidth});if(n)n.click();else window.__report("ERROR","missing "+q)}
@@ -90,6 +95,8 @@ class H(BaseHTTPRequestHandler):
         kind = mimetypes.guess_type(f.name)[0] or "text/plain"
         if f.name == "map.js" and "nomap=1" in ref:  # Kartenquelle antwortet nicht
             return self.out(f.read_text().replace("https://tiles.openfreemap.org", "http://127.0.0.1:9"), kind)
+        if f.name == "seed-demo.js" and "many=" in ref:
+            return self.out(f.read_text() + MANY.replace("ANZAHL", str(int(urllib.parse.parse_qs(urllib.parse.urlsplit(ref).query)["many"][0]))), kind)
         if f.name == "styles.css" and "theme=" in ref:
             return self.out(f.read_text().replace("@media(prefers-color-scheme:dark)", "@media " + ("all" if "theme=dark" in ref else "not all")), kind)
         if f.suffix != ".html":
@@ -97,7 +104,7 @@ class H(BaseHTTPRequestHandler):
         t, run = f.read_text(), urllib.parse.quote(q.get("run", [""])[0])
         if base is root:
             test = q.get("test", [""])[0]
-            t = t.replace("<head>", "<head>" + BEFORE, 1).replace("</body>", (('<script src="scripts/%s-test.js"></script>' % test) if test in ("ui", "db") else DRIVER) + HOLD % (int(q.get("hold", ["2500"])[0]), run) + "</body>")
+            t = t.replace("<head>", "<head>" + BEFORE, 1).replace("</body>", (('<script src="scripts/%s-test.js"></script>' % test) if test in ("ui", "db", "many") else DRIVER) + HOLD % (int(q.get("hold", ["2500"])[0]), run) + "</body>")
         else:
             t = t.replace("</body>", HOLD % (int(q.get("hold", ["900"])[0]), run) + "</body>")
         self.out(t.replace("<head>", "<head>" + ("" if q.get("move") == ["1"] else STILL) + REPORT, 1))

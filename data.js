@@ -208,10 +208,12 @@ window.SO = window.SO || {};
   var seq = 0, timer = null;
   store.refetch = async function () {
     if (this.mode !== "supabase") { emit(onChange); return; }
-    var my = ++seq, r = await this.supabase.from("entries").select("*");
+    // Supabase gibt je Anfrage höchstens 1000 Zeilen heraus, ohne etwas zu sagen: darum in Teilen, bis alle da sind.
+    var my = ++seq, r, all = [], ids = {}, got;
+    do { r = await this.supabase.from("entries").select("*", { count: "exact" }).order("id").range(all.length, all.length + 999); if (r.error || my !== seq) break; got = (r.data || []).filter(function (e) { return !ids[e.id] && (ids[e.id] = true); }); all = all.concat(got); } while (got.length && all.length < r.count);
     if (r.error) { var f = sbFail(r, "Die Einträge konnten nicht geladen werden."); if (f.kind === "connection" && my === seq) { this.online = false; emit(onChange); } throw f; }
     if (my !== seq) return; // eine neuere Anfrage läuft schon
-    var rows = r.data || [], known = rows.length ? "website" in rows[0] : !(await this.supabase.from("entries").select("website").limit(1)).error;
+    var rows = all, known = rows.length ? "website" in rows[0] : !(await this.supabase.from("entries").select("website").limit(1)).error;
     entries = rows; this.fields = known; this.online = true; this.at = new Date().toISOString(); saveLast(); emit(onChange);
   };
   store.refetchSoon = function () { var self = this; clearTimeout(timer); timer = setTimeout(function () { self.refetch().catch(function () { /* der Hinweis steht oben in der App */ }); }, 250); };

@@ -36,6 +36,8 @@ if "seed.js\"" in open("index.html", encoding="utf-8").read().replace("demo/seed
 print("Texte: " + ("schlecht" if bad else "gut")); sys.exit(bad)
 P
 
+part "Kontakte";         python3 scripts/test-privacy.py || bad=1
+part "Keepalive";        bash scripts/test-keepalive.sh || bad=1
 part "Datenschicht";     node scripts/test-data.js || bad=1
 part "Start ohne Netz";  node scripts/test-sw.js || bad=1
 part "SQL";              bash scripts/test-sql.sh || bad=1
@@ -56,8 +58,9 @@ else
   one ui-bewegt "/app/?test=ui&theme=light&move=1" & a=$!; one handy-bewegt "$(phone 'test=ui&theme=dark&move=1' handy-bewegt)" & b=$!; wait $a $b
   one db-new "/app/?test=db&db=new&link=1" & a=$!; one db-old "/app/?test=db&db=old" & b=$!; wait $a $b
   one db-out "/app/?test=db&db=out&link=1" & a=$!; one db-off "/app/?test=db&db=off" & b=$!; wait $a $b
+  one viele "/app/?test=many&many=600" & a=$!; one handy-viele "$(phone 'test=many&many=600' handy-viele)" & b=$!; wait $a $b
   grep -E "^(TEST|ERROR)" "$T/log"; [ -f "$T/none" ] && cat "$T/none"
-  n=$(grep -c "^TEST" "$T/log"); [ "$n" -ge 10 ] || fail "nur $n von 10 Browserprüfungen haben geantwortet (ist ein Workbench-Fenster offen?)"
+  n=$(grep -c "^TEST" "$T/log"); [ "$n" -ge 12 ] || fail "nur $n von 12 Browserprüfungen haben geantwortet (ist ein Workbench-Fenster offen?)"
   grep -E "^TEST" "$T/log" | grep -vq ", 0 bad" && fail "Klickprüfung"; grep -q "^ERROR" "$T/log" && fail "Fehler in der Konsole"
 fi
 [ $bad = 0 ] && echo "ALLES GUT" || echo "ROT"; exit $bad

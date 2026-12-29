@@ -46,6 +46,9 @@ const row = (o) => Object.assign({ id: "a", name: "Markt A", category: "markt", 
   f.down = true; let early = 0; st = load(CFG, mem, f).SO.store; await st.init(() => early++); ok("Start ohne Netz: letzter Stand", early === 1 && st.mode === "supabase" && !st.online && st.list().length === 1 && !!st.at);
   const mem2 = memory({ "windrose-last": mem.getItem("windrose-last") }); const e3 = await fails("ohne Anmeldung kein letzter Stand", () => load(CFG, mem2, f).SO.store.init(), /antwortet nicht/); ok("Verbindungsfehler", e3.kind === "connection");
   await fails("ohne Netz und ohne Stand: Fehler", () => load(CFG, memory(TOKEN), f).SO.store.init(), /antwortet nicht/); f.down = false;
+  // Mehr als 1000 Einträge: Supabase gibt sie nur in Teilen heraus
+  for (const max of [1000, 400]) { f = fake({ max, rows: Array.from({ length: 2300 }, (_, i) => row({ id: "n" + i })) }); st = load(CFG, memory(TOKEN), f).SO.store; await st.init(); ok("2300 Einträge in Teilen zu " + max, st.list().length === 2300 && new Set(st.list().map((e) => e.id)).size === 2300); }
+  f = fake({ rows: [row()] }); st = load(CFG, mem, f).SO.store; await st.init();
   // Abmelden, nicht freigeschaltet, spätere Anmeldung
   st = load(CFG, mem, f).SO.store; await st.init(); await st.signOut(); ok("abgemeldet: nichts bleibt auf dem Gerät", st.list().length === 0 && !mem.getItem("windrose-last"));
   mem = memory(Object.assign({ "windrose-last": JSON.stringify({ at: "x", entries: [row()] }) }, TOKEN)); f = fake({ rows: [row()], allowed: false }); st = load(CFG, mem, f).SO.store; await st.init(); ok("nicht freigeschaltet: raus, nichts bleibt", st.notAllowed && !st.user && st.list().length === 0 && !mem.getItem("windrose-last"));
