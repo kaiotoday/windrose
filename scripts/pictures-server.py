@@ -72,7 +72,7 @@ class H(BaseHTTPRequestHandler):
             t = t.replace("Studio Arno · ", "").replace(" · Studio Arno", "").replace("Studio Arno", "Demo").replace("studioarno", "example")
             t = t.replace("</body>", DRIVER + HOLD % int(q.get("hold", ["3000"])[0]) + "</body>")
         else:
-            t = t.replace("</body>", HOLD % 900 + "</body>")
+            t = t.replace("</body>", HOLD % int(q.get("hold", ["900"])[0]) + "</body>")
         self.out(t.replace("<head>", "<head>" + REPORT, 1))
 
 ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
