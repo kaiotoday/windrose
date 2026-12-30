@@ -1,22 +1,7 @@
 /* Prüft die Datenschicht ohne Browser: Demo, Datenbank mit und ohne neue Felder, Konflikt, kein Netz.
    Der Server ist hier eine Attrappe im Speicher, es geht nie eine Anfrage hinaus. Aufruf: node scripts/test-data.js */
 "use strict";
-const fs = require("fs"), path = require("path"), vm = require("vm"), root = path.join(__dirname, "..");
-let good = 0, bad = 0;
-function ok(name, v) { if (v) good++; else { bad++; console.log("FEHLER " + name); } }
-async function fails(name, f, re) { try { await f(); ok(name + " (ging durch)", false); } catch (e) { ok(name + ": " + e.message, re.test(e.message)); return e; } }
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function memory(init) { const m = Object.assign({}, init); return new Proxy({ getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: (k) => { delete m[k]; } }, { ownKeys: () => Object.keys(m), getOwnPropertyDescriptor: (t, k) => (k in m ? { value: m[k], enumerable: true, configurable: true } : undefined), get: (t, k) => (k in t ? t[k] : m[k]) }); }
-function load(cfg, storage, server) {
-  const w = { STANDORT_CONFIG: cfg, supabase: server && { createClient: () => server.client }, crypto };
-  const ctx = vm.createContext(Object.assign(w, { window: w, localStorage: storage, console, URL, setTimeout, clearTimeout, AbortController, location: { origin: "https://example.org", pathname: "/" }, fetch: async () => { if (!server || server.down) throw new TypeError("Failed to fetch"); return { status: 200 }; } }));
-  for (const f of ["demo/seed-demo.js", "data.js"]) vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx, { filename: f });
-  return w;
-}
-const fake = require("./fake-server.js");
-const CFG = { supabaseUrl: "https://nirgends.example.org", supabaseAnonKey: "nur-attrappe" }, TOKEN = { "sb-x-auth-token": "{}" };
-const row = (o) => Object.assign({ id: "a", name: "Markt A", category: "markt", status: "offen", deadline: null, contact: "alter Text", cost: "180", updated_at: "t1" }, o);
+const { ok, fails, wait, memory, load, fake, CFG, TOKEN, row, end } = require("./test-kit.js");
 
 (async function () {
   // Demo
@@ -53,5 +38,5 @@ const row = (o) => Object.assign({ id: "a", name: "Markt A", category: "markt", 
   st = load(CFG, mem, f).SO.store; await st.init(); await st.signOut(); ok("abgemeldet: nichts bleibt auf dem Gerät", st.list().length === 0 && !mem.getItem("windrose-last"));
   mem = memory(Object.assign({ "windrose-last": JSON.stringify({ at: "x", entries: [row()] }) }, TOKEN)); f = fake({ rows: [row()], allowed: false }); st = load(CFG, mem, f).SO.store; await st.init(); ok("nicht freigeschaltet: raus, nichts bleibt", st.notAllowed && !st.user && st.list().length === 0 && !mem.getItem("windrose-last"));
   f = fake({ rows: [row()], session: null }); st = load(CFG, memory(), f).SO.store; await st.init(); ok("ohne Anmeldung: nichts geladen", !st.user && !f.calls.length); f.session = { user: { email: "wer@example.org" } }; f.auth("SIGNED_IN", f.session); await wait(20); ok("nach dem Anmelden: Einträge da", st.list().length === 1 && st.online);
-  console.log("Daten: " + good + " gut, " + bad + " schlecht"); process.exit(bad ? 1 : 0);
+  end("Daten");
 })().catch((e) => { console.log("FEHLER abgebrochen: " + e.stack); process.exit(1); });

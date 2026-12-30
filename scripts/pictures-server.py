@@ -34,7 +34,7 @@ window.wrMoves=[];Element.prototype.animate=function(k,o){wrMoves.push({n:this.c
 var f=window.fetch.bind(window),P=[{display_name:"Paris, Frankreich",lat:"48.8566",lon:"2.3522",address:{city:"Paris",country:"Frankreich"}},{display_name:"Paris, Texas",lat:"33.66",lon:"-95.55",address:{city:"Paris",country:"USA"}}];window.wrAsked=[];
 window.fetch=function(u,o){if(typeof u!=="string")return f(u,o);if(u.indexOf("nominatim")>=0){wrAsked.push(u);return Promise.resolve({ok:true,json:function(){return Promise.resolve(u.indexOf("/reverse")>=0?{address:{town:"Zürich",country:"Schweiz"}}:/q=Nirgendwo/.test(u)?[]:P)}})}
 if(u.indexOf("nirgends.example.org")>=0)return window.wrServer.down?Promise.reject(new TypeError("Failed to fetch")):Promise.resolve({status:200});return f(u,o)};
-if(db){window.wrDb=db;if(q.get("link"))location.hash=db==="out"?"error=access_denied&error_code=otp_expired&error_description=x":"access_token=nur-attrappe&refresh_token=x";if(db!=="out")localStorage.setItem("sb-x-auth-token","{}")}})();</script>"""
+if(db){window.wrDb=db;if(q.get("link"))location.hash=db==="out"?"error=access_denied&error_code=otp_expired&error_description=x":"access_token=nur-attrappe&refresh_token=x";if(db!=="out")localStorage.setItem("sb-nirgends-auth-token",JSON.stringify({user:{id:"u1",email:"wer@example.org"}}))}})();</script>"""
 FAKE = """;(function(){var neu=["organiser","contact_name","contact_role","contact_email","contact_phone","contact_lang","contact_note","last_contact","website","answer_by","pay_by","setup_at","cost_items","currency"],alt=window.wrDb==="old";
 var rows=window.STANDORT_SEED.map(function(e,i){var r=Object.assign({},e,{updated_at:"t"+i});if(alt)neu.forEach(function(k){delete r[k]});if(i<3){r.contact="Mira Seefeld, stand@example.org, +49 30 0000 0101";r.cost="180 Euro Standgebühr"}if(alt&&r.status==="warteliste")r.status="wartet";return r});
 var s=window.wrServer=window.wrFake({rows:rows,fields:!alt,waitlist:!alt,stamp:100,down:window.wrDb==="off",session:window.wrDb==="out"?null:{user:{email:"wer@example.org"}}});
@@ -106,7 +106,7 @@ class H(BaseHTTPRequestHandler):
         t, run = f.read_text(), urllib.parse.quote(q.get("run", [""])[0])
         if base is root:
             test = q.get("test", [""])[0]
-            t = t.replace("<head>", "<head>" + BEFORE, 1).replace("</body>", (('<script src="scripts/%s-test.js"></script>' % test) if test in ("ui", "db", "many") else DRIVER) + HOLD % (int(q.get("hold", ["2500"])[0]), run) + "</body>")
+            t = t.replace("<head>", "<head>" + BEFORE, 1).replace("</body>", (('<script src="scripts/%s-test.js"></script>' % test) if test in ("ui", "db", "saves", "many") else DRIVER) + HOLD % (int(q.get("hold", ["2500"])[0]), run) + "</body>")
         else:
             t = t.replace("</body>", HOLD % (int(q.get("hold", ["900"])[0]), run) + "</body>")
         self.out(t.replace("<head>", "<head>" + ("" if q.get("move") == ["1"] else STILL) + REPORT, 1))

@@ -4,7 +4,8 @@
 # Jede Klickprüfung läuft still (weniger Bewegung) und einmal mit Bewegung.
 # Die Klicks laufen im Stück mit kw shot (WebKit). Wo das nicht geht, etwa im Full test, startet die Prüfung selbst
 # einen unsichtbaren Chromium aus ~/Library/Caches/ms-playwright. WINDROSE_BROWSER=webkit oder chromium wählt fest,
-# WINDROSE_OHNE_BROWSER=1 lässt die Klicks weg und sagt es.
+# WINDROSE_OHNE_BROWSER=1 lässt die Klicks weg und sagt es. WINDROSE_NUR="ui-hell db-new" macht nur diese Klickläufe, nichts
+# sonst: so lassen sich Teile nebeneinander prüfen. Das Ergebnis heisst dann nie «alles gut».
 set -uo pipefail
 cd "$(dirname "$0")/.."
 bad=0; offen=; T=$(mktemp -d "${TMPDIR:-/tmp}/wr-test.XXXXXX"); server=
@@ -12,6 +13,7 @@ trap '[ -n "$server" ] && kill "$server" 2>/dev/null' EXIT
 part() { echo "== $1"; }
 fail() { bad=1; echo "FEHLER $1"; }
 
+if [ -z "${WINDROSE_NUR:-}" ]; then
 part "Syntax"
 for f in config.js data.js europa.js map.js app.js sw.js seed.js demo/seed-demo.js scripts/*.js; do node --check "$f" || fail "$f"; done
 for f in scripts/*.sh; do bash -n "$f" || fail "$f"; done
@@ -40,9 +42,10 @@ P
 
 part "Kontakte";         python3 scripts/test-privacy.py || bad=1
 part "Keepalive";        bash scripts/test-keepalive.sh || bad=1
-part "Datenschicht";     node scripts/test-data.js || bad=1
+part "Datenschicht";     node scripts/test-data.js || bad=1; node scripts/test-saves.js || bad=1
 part "Start ohne Netz";  node scripts/test-sw.js || bad=1
 part "SQL";              bash scripts/test-sql.sh | tee "$T/sql" || bad=1; grep -q "NICHT GEPRÜFT" "$T/sql" && offen="$offen SQL"
+fi
 
 part "Klicks im Browser"
 KW="${KW:-/Users/maerek/Developer/kaio-workbench/bin/kw}"
@@ -64,16 +67,25 @@ else
   one() { # Name, Seite: bis zu zwei Versuche, das Bild selbst zählt nicht, nur das Ergebnis im Protokoll
     [ "$wahl" = chromium ] && { chromium "$@"; return; }
     local p i; for i in 1 2; do p=$("$KW" shot "http://127.0.0.1:$port$2&hold=30000&run=$1" --name "full-test-$1" --wait 45 2>&1 | tail -1); [ -f "$p" ] && { mv "$p" "$T/" ; return; }; done; echo "$1: $p" >> "$T/none"; }
-  phone() { echo "/phones?u=/app/?$(echo "$1&hold=30000&run=$2" | sed 's/&/%26/g')"; }
-  one ui-hell "/app/?test=ui&theme=light" & a=$!; one ui-dunkel "/app/?test=ui&theme=dark" & b=$!; wait $a $b
-  one handy-hell "$(phone 'test=ui&theme=light' handy-hell)" & a=$!; one handy-dunkel "$(phone 'test=ui&theme=dark' handy-dunkel)" & b=$!; wait $a $b
-  one ui-bewegt "/app/?test=ui&theme=light&move=1" & a=$!; one handy-bewegt "$(phone 'test=ui&theme=dark&move=1' handy-bewegt)" & b=$!; wait $a $b
-  one tablet-bewegt "/phones?w=820&u=/app/?test=ui%26theme=light%26move=1%26hold=30000%26run=tablet-bewegt" & a=$!; one tablet "/phones?w=820&u=/app/?test=ui%26theme=dark%26hold=30000%26run=tablet" & b=$!; wait $a $b
-  one db-new "/app/?test=db&db=new&link=1" & a=$!; one db-old "/app/?test=db&db=old" & b=$!; wait $a $b
-  one db-out "/app/?test=db&db=out&link=1" & a=$!; one db-off "/app/?test=db&db=off" & b=$!; wait $a $b
-  one viele "/app/?test=many&many=600" & a=$!; one handy-viele "$(phone 'test=many&many=600' handy-viele)" & b=$!; wait $a $b
+  # Name, Breite (- ist der Computer), Seite. Immer zwei zugleich; die Zeitmessungen («viele») laufen für sich, damit nichts sie bremst.
+  soll=0; pids=
+  lauf() {
+    [ -z "${WINDROSE_NUR:-}" ] || case " $WINDROSE_NUR " in *" $1 "*) ;; *) return ;; esac
+    local u="/app/?$3"; [ "$2" = - ] || u="/phones?w=$2&u=/app/?$(echo "$3&hold=30000&run=$1" | sed 's/&/%26/g')"
+    one "$1" "$u" & pids="$pids $!"; soll=$((soll + 1)); [ $((soll % 2)) = 0 ] && { wait $pids; pids=; }; return 0; }
+  lauf ui-hell - "test=ui&theme=light";                lauf ui-dunkel - "test=ui&theme=dark"
+  lauf handy-hell 390 "test=ui&theme=light";           lauf handy-dunkel 390 "test=ui&theme=dark"
+  lauf ui-bewegt - "test=ui&theme=light&move=1";       lauf handy-bewegt 390 "test=ui&theme=dark&move=1"
+  lauf tablet-bewegt 820 "test=ui&theme=light&move=1"; lauf tablet 820 "test=ui&theme=dark"
+  lauf db-new - "test=db&db=new&link=1";               lauf db-old - "test=db&db=old"
+  lauf db-out - "test=db&db=out&link=1";               lauf db-off - "test=db&db=off"
+  lauf zu-zweit - "test=saves&db=new";                 lauf handy-zu-zweit 390 "test=saves&db=new&move=1"
+  [ -z "$pids" ] || wait $pids; pids=
+  lauf viele - "test=many&many=600";                   lauf handy-viele 390 "test=many&many=600"
+  [ -z "$pids" ] || wait $pids
   grep -E "^(TEST|ERROR)" "$T/log"; [ -f "$T/none" ] && cat "$T/none"
-  n=$(grep -c "^TEST" "$T/log"); [ "$n" -ge 14 ] || fail "nur $n von 14 Browserprüfungen haben geantwortet ($wahl; bei webkit muss ein Workbench-Fenster offen sein)"
+  n=$(grep -c "^TEST" "$T/log"); [ "$n" -ge "$soll" ] || fail "nur $n von $soll Browserprüfungen haben geantwortet ($wahl; bei webkit muss ein Workbench-Fenster offen sein)"
   grep -E "^TEST" "$T/log" | grep -vq ", 0 bad" && fail "Klickprüfung"; grep -q "^ERROR" "$T/log" && fail "Fehler in der Konsole"
 fi
+[ $bad = 0 ] && [ -n "${WINDROSE_NUR:-}" ] && { echo "TEIL GUT, nur geprüft: $WINDROSE_NUR"; exit 0; }
 [ $bad = 0 ] && echo "ALLES GUT${offen:+, aber nicht geprüft:$offen}" || echo "ROT"; exit $bad
