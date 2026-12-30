@@ -379,9 +379,16 @@
   function toast(m, act) {
     var t = document.createElement("div"), s = document.createElement("span"); t.className = "toast"; s.textContent = m; t.appendChild(s);
     if (act) { var b = document.createElement("button"); b.textContent = act.label; b.onclick = function () { t.remove(); act.run(); }; t.appendChild(b); }
-    $("#toasts").replaceChildren(t); move(t, from(0, 8), 160); setTimeout(function () { t.remove(); }, act ? 7000 : 4000);
+    $$("#toasts .toast:not(.stick)").forEach(function (n) { n.remove(); }); $("#toasts").appendChild(t); move(t, from(0, 8), 160); setTimeout(function () { t.remove(); }, act ? 7000 : 4000);
   }
   SO.toast = toast;
+  // Eine Notiz, zu der es keinen Eintrag mehr gibt: sie bleibt stehen, bis sie kopiert oder verworfen ist. Andere Meldungen nehmen sie nicht weg.
+  function keepNote(name, text) {
+    var t = document.createElement("div"), s = document.createElement("span"), q = document.createElement("blockquote"), a = document.createElement("div"), c = document.createElement("button"), x = document.createElement("button");
+    t.className = "toast stick"; a.className = "acts"; s.textContent = "«" + (name || "Der Eintrag") + "» wurde gelöscht. Deine Notiz war noch nicht gespeichert:"; q.textContent = text; c.textContent = "Notiz kopieren"; x.textContent = "Verwerfen"; x.dataset.drop = "";
+    c.onclick = async function () { try { await navigator.clipboard.writeText(text); t.remove(); toast("Kopiert."); } catch (e) { toast("Kopieren ging nicht: bitte den Text markieren."); } }; x.onclick = function () { t.remove(); };
+    a.append(c, x); t.append(s, q, a); $("#toasts").prepend(t); move(t, from(0, 8), 160);
+  }
   async function trouble(x) {
     if (!x || !x.conflict) { if (!x || !x.message) console.error(x); return toast(x && x.message || "Das ging nicht."); }
     toast("Von der anderen Person geändert. Hier steht jetzt der neue Stand."); try { await store.refetch(); } catch (e) { /* Hinweis steht oben */ }
@@ -396,17 +403,21 @@
   function clashing(e, p, base, sent) { return Object.keys(p).filter(function (k) { return !SO.same(e[k], base[k]) && !SO.same(e[k], p[k]) && !(sent && k in sent && SO.same(e[k], sent[k])); }); }
   // Schreibt nur diese Felder. Hat die andere Person anderswo im Eintrag etwas geändert, gilt beides; in denselben Feldern
   // wird nichts überschrieben, dann nennt der Fehler sie (keys).
+  var own = []; // was von hier aus gespeichert wurde, der Reihe nach
   async function write(id, p, base, sent) {
     for (var i = 0; ; i++) {
-      var e = get(id), x, l; if (!e) { x = new Error("Dieser Eintrag wurde gelöscht."); x.gone = true; throw x; }
+      var e = get(id), x, l, r; if (!e) { x = new Error("Dieser Eintrag wurde gelöscht."); x.gone = true; throw x; }
       l = clashing(e, p, base, sent); if (l.length) { x = new Error("Von der anderen Person geändert."); x.conflict = true; x.keys = l; throw x; }
-      try { return await store.update(id, p, e.updated_at); } catch (y) { if (!y.conflict || i > 3) throw y; } // der neue Stand ist jetzt da: noch einmal vergleichen
+      try { r = await store.update(id, p, e.updated_at); own.push({ id: id, p: p }); return r; } catch (y) { if (!y.conflict || i > 3) throw y; } // der neue Stand ist jetzt da: noch einmal vergleichen
     }
   }
+  // Es zählt, was beim Klick dastand, nicht was beim Drankommen dasteht: dazwischen kann die andere Person geändert haben.
   function change(id, p, msg) {
+    var keys = Object.keys(p), base = pick(get(id) || {}, keys), n = own.length;
     return work(async function () {
-      var e = get(id); if (!e) return false; if (equal(p, e)) return true; // steht schon so da
-      var old = pick(e, Object.keys(p)); if (await store.update(id, p, e.updated_at)) done(id, p, old, msg);
+      var e = get(id), sent = {}; if (!e) return false; if (equal(p, e)) return true; // steht schon so da
+      own.slice(n).forEach(function (o) { if (o.id === id) Object.assign(sent, o.p); });
+      var old = pick(e, keys); if (await write(id, p, base, sent)) done(id, p, old, msg);
     }, true);
   }
   // Meldung mit «Rückgängig»: gilt nur, solange noch da steht, was eben gespeichert wurde.
@@ -428,7 +439,7 @@
   function equal(a, b) { return Object.keys(a).every(function (k) { return SO.same(a[k], b[k]); }); }
   function gather() {
     var id = $("#detail").of; if (!id || !$("#note")) return; var d = drafts[id] || {};
-    Object.keys(PART).forEach(function (k) { if (inputs(k).some(function (i) { return !SO.same(i.value, i.defaultValue); })) d[k] = { val: typedIn(k), base: d[k] ? d[k].base : $("#detail").was[k], sent: d[k] && d[k].sent, text: inputs(k)[0].value }; else delete d[k]; });
+    Object.keys(PART).forEach(function (k) { if (inputs(k).some(function (i) { return !SO.same(i.value, i.defaultValue); })) d[k] = { val: typedIn(k), base: d[k] ? d[k].base : $("#detail").was[k], sent: d[k] && d[k].sent, text: inputs(k)[0].value, name: $("#detail").called }; else delete d[k]; });
     if (Object.keys(d).length) drafts[id] = d; else delete drafts[id];
   }
   // Mit dem jetzigen Stand vergleichen: erledigt, noch offen oder zwei Fassungen
@@ -439,19 +450,28 @@
   }
   // Der Eintrag verschwindet aus dem Blatt: Getipptes merken. Gibt den Eintrag zurück, wenn dort noch etwas offen ist.
   function leaveBox() { var id = $("#detail").of; if (!id) return null; gather(); $("#detail").of = null; var e = get(id); if (e) settle(e); return e && drafts[id] ? id : null; }
-  function remind(id) { var d = drafts[id]; toast("Noch nicht gespeichert: " + (d.note ? "Notiz" : "Besuch") + " bei " + get(id).name + ".", { label: "Zurück dazu", run: function () { if (get(id) && S.sheet !== "form") detail(id); } }); }
+  function remind(id) { var d = drafts[id]; if (!d || !get(id)) return; toast("Noch nicht gespeichert: " + (d.note ? "Notiz" : "Besuch") + " bei " + get(id).name + ".", { label: "Zurück dazu", run: function () { if (get(id) && S.sheet !== "form") detail(id); } }); }
   function unsaved() { gather(); return Object.keys(drafts).filter(get); }
+  // Einträge, die es nicht mehr gibt: eine angefangene Notiz dazu wird gezeigt, nicht weggeworfen. Selbst gelöscht ist selbst gewollt,
+  // und was gerade im offenen Formular steht, ist nicht verloren. Sagt, ob etwas gerettet wurde.
+  function rescue() {
+    var kept = false; if (!store.isDemo() && !store.user) return kept; if ($("#detail").of && !get($("#detail").of)) { gather(); $("#detail").of = null; }
+    Object.keys(drafts).forEach(function (id) {
+      if (get(id) || id === S.carried && (S.sheet === "form" || map.state().picking)) return;
+      var d = drafts[id].note; delete drafts[id]; if (d && d.text.trim() && id !== S.removing) { keepNote(d.name, d.text); kept = true; }
+    }); return kept;
+  }
   async function savePart(k, msg) {
     var id = S.sel, e = get(id), p = typedIn(k), at; gather(); settle(e); var d = drafts[id] && drafts[id][k], base = d ? d.base : pick(e, PART[k]), sent = d && d.sent, old; if (d) d.sent = p;
-    if (d && d.clash) return ask(id, k); if (equal(p, pick(e, PART[k]))) return toast(msg);
+    if (d && d.clash) return showBoth(id, k); if (equal(p, pick(e, PART[k]))) return toast(msg);
     await work(async function () {
       try { old = pick(get(id) || {}, PART[k]); if (await write(id, p, base, sent)) done(id, p, old, msg); }
       catch (x) { if (!x.conflict) throw x; at = true; }
-    }, true); if (at) ask(id, k);
+    }, true); if (at) showBoth(id, k);
   }
   // Zwei Fassungen: beide zeigen und fragen
-  function ask(id, k) {
-    if (S.sheet !== "detail" || S.sel !== id) return drafts[id] ? remind(id) : undefined;
+  function showBoth(id, k) {
+    if (S.sheet !== "detail" || S.sel !== id) return remind(id);
     detail(id, true); var c = $('#detail .clash[data-part="' + k + '"]'); toast("Die andere Person hat das eben geändert. Beide Fassungen stehen da."); if (c) { c.scrollIntoView({ block: "center" }); $(".btn", c).focus({ preventScroll: true }); }
   }
   function twoOf(k, e) {
@@ -528,7 +548,7 @@
     var next = { offen: "Als Nächstes: bewerben", beworben: "Als Nächstes: auf Antwort warten", wartet: "Als Nächstes: Antwort eintragen", warteliste: "Als Nächstes: nachfragen, ob ein Platz frei wird", zugesagt: "Ihr seid dabei", abgesagt: "Dieses Mal nicht" }[raw];
     var nx = s === "offen" || s === "verpasst" || s === "abgesagt" ? null : steps(e).find(function (x) { return x.k !== "deadline" && x.n >= 0; }), q = hasPos(e) ? encodeURIComponent(e.lat + "," + e.lng) : "";
     // Die Linie zeigt, wie weit es ist: nach der Bewerbung läuft sie bis zum nächsten Schritt.
-    var p1 = cur > 0 ? 1 : 0, was = keep && box.of === id ? box.raw : raw, p0 = keep ? box.p : p1; box.of = id; box.sig = sig(e); box.was = { note: pick(e, PART.note), visit: pick(e, PART.visit) }; box.raw = raw; box.p = p1;
+    var p1 = cur > 0 ? 1 : 0, was = keep && box.of === id ? box.raw : raw, p0 = keep ? box.p : p1; box.of = id; box.called = e.name; box.sig = sig(e); box.was = { note: pick(e, PART.note), visit: pick(e, PART.visit) }; box.raw = raw; box.p = p1;
     box.innerHTML = '<div class="shead"><span>' + kind(e, 16) + CATS[SO.normCat(e)] + (e.is_suggestion ? ", Vorschlag" : "") + (e.archived ? ", im Archiv" : "") + '</span><button class="btn sq close" data-close aria-label="Schliessen">' + icon("x") + "</button></div>" +
       '<div class="sbody"><h2>' + esc(e.name) + '</h2><p class="where">' + esc([place(e), t].filter(Boolean).join(", ")) + "</p>" +
       '<div class="duebox s-' + s + " " + level(e) + (s === "verpasst" ? " late" : "") + '">' + (nx ? '<span class="k">' + nx.label + "</span><strong>" + fmt(nx.date) + "</strong><em>" + inDays(nx.n) + "</em>" : '<span class="k">Bewerben bis</span><strong>' + esc(due(e)) + "</strong>") + (!nx && n !== null ? "<em>" + (s === "verpasst" ? warn() : warn(e)) + (s === "offen" || n >= 0 ? inDays(n) : "Frist vorbei, " + ST[s].toLowerCase()) + "</em>" : "") + (!nx && n !== null && e.deadline_text ? "<em>" + esc(plain(e.deadline_text)) + "</em>" : "") + "</div>" +
@@ -561,7 +581,7 @@
   function form(e) {
     var F = store.fields, v = function (k) { return e && e[k] !== null && e[k] !== undefined ? esc(e[k]) : ""; }, c = e ? SO.costs(e) : [];
     function inp(k, label, type, cls) { return "<label" + (cls ? ' class="' + cls + '"' : "") + ">" + label + '<input id="f-' + k + '" type="' + (type || "text") + '"' + (type === "url" ? ' placeholder="https://"' : "") + ' value="' + v(k) + '"></label>'; }
-    S.edit = e ? e.id : null; S.entry = e || null; S.tried = null; S.no++; S.dirty = false; S.auto = !e || !e.city && !e.country; geoSeq++;
+    S.edit = e ? e.id : null; S.entry = e || null; S.tried = null; S.first = null; S.carried = null; S.no++; S.dirty = false; S.auto = !e || !e.city && !e.country; geoSeq++;
     $("#form").setAttribute("aria-label", e ? "Eintrag bearbeiten" : "Neuer Eintrag");
     $("#form").innerHTML = '<div class="shead"><span>' + (e ? "Eintrag bearbeiten" : "Neuer Eintrag") + '</span><button class="btn sq close" data-close aria-label="Schliessen">' + icon("x") + '</button></div><form class="sbody" novalidate>' +
       '<label class="big">Name<input id="f-name" placeholder="Wie heisst der Markt?" value="' + v("name") + '"></label>' +
@@ -608,13 +628,20 @@
     if (id) { mine = edited(raw, S.base); [["cost_items", "currency"], ["lat", "lng"], ["lng", "lat"]].forEach(function (x) { if (mine.indexOf(x[0]) >= 0) mine.push(x[1]); }); Object.keys(p).forEach(function (k) { if (mine.indexOf(k) < 0) delete p[k]; }); p = SO.clean(p, store.fields); }
     var b = $("#form .btn.main"), sent = S.tried; S.saving = true; b.disabled = true; while (busy) await running; begin();
     try { saved = !id ? await store.create(p, "form " + no) : Object.keys(p).length ? (S.tried = Object.assign({}, sent, p), await write(id, p, pick(S.entry, Object.keys(p)), sent)) : get(id) || await write(id, p, {}); }
-    catch (x) { if (S.no !== no) await trouble(x); else if (x.gone) gone(); else if (x.conflict && x.keys) clash(x.keys); else fail(x.message || "Speichern ging nicht."); }
+    catch (x) {
+      if (x.sent && S.no === no) S.first = raw; // so ging das neue Formular hinaus, ohne dass eine Antwort kam
+      if (S.no !== no) await trouble(x); else if (x.gone) gone();
+      // Der neue Eintrag war doch angekommen, und die andere Person hat ihn schon geändert: ab hier ist es eine Änderung.
+      else if (x.conflict && x.row) { S.edit = x.row.id; S.entry = x.row; S.base = S.first || S.base; S.tried = null; $("#form .shead span").textContent = "Eintrag bearbeiten"; clash(x.keys); }
+      else if (x.conflict && x.keys) clash(x.keys); else fail(x.message || "Speichern ging nicht.");
+    }
     finally { S.saving = false; b.disabled = false; finish(); }
     if (!saved) return; if (S.no !== no) return toast("Gespeichert.");
     // Ab jetzt ist es ein bestehender Eintrag, auch wenn das Formular offen bleibt: nie ein zweiter.
     var more = edited(read(), raw).length; S.edit = saved.id; S.entry = saved; S.base = raw; S.tried = null; if (S.sheet !== "form") return toast("Gespeichert.");
     if (more) { S.dirty = true; if ($("#form .clash")) $("#form .clash").remove(); $("#form .shead span").textContent = "Eintrag bearbeiten"; return toast("Gespeichert. Was du währenddessen getippt hast, ist noch offen."); }
-    if (id && "note" in p) { gather(); if (drafts[id]) delete drafts[id].note; $("#detail").of = null; } // die angefangene Notiz ist mit dem Formular gespeichert
+    // Die angefangene Notiz ist nur dann gespeichert, wenn sie ins Formular mitging. Bei zwei Fassungen bleibt sie offen.
+    if (S.carried) { gather(); if (drafts[S.carried]) delete drafts[S.carried].note; $("#detail").of = null; S.carried = null; }
     S.dirty = false; if (!id && S.pool !== "aktiv") { S.pool = "aktiv"; } render(); if (!get(saved.id)) { hide(); return toast("Gespeichert."); } detail(saved.id); sameElsewhere(get(saved.id));
   }
   // Dieselbe Person bei mehreren Märkten: neue Nummer oder Mail auf Wunsch überall eintragen
@@ -631,16 +658,18 @@
   function labelOf(k) { if (k === "category") return "Art"; if (k === "cost_items") return "Kosten"; var l = fv(k) && fv(k).closest("label"); return l ? l.firstChild.textContent : k; }
   function notice(h) { var c = $("#form .clash"); if (c) c.remove(); $("#form .sbody").insertAdjacentHTML("afterbegin", '<div class="clash" role="alert">' + h + "</div>"); $("#form").scrollTop = 0; c = $("#form .clash .btn"); if (c) c.focus(); }
   function clash(keys) {
-    var e = get(S.edit), raw = read(); S.keys = keys = keys || []; if (e) [["lat", "lng"], ["lng", "lat"]].forEach(function (x) { if (keys.indexOf(x[0]) >= 0 && keys.indexOf(x[1]) < 0) keys.push(x[1]); });
-    notice("<b>Gleichzeitig geändert</b><p>Die andere Person hat eben dasselbe geändert. Deine Eingaben sind noch da, aber nicht gespeichert.</p>" + (e ? '<dl class="vs">' + keys.map(function (k) { return "<dt>" + esc(labelOf(k)) + "</dt><dd><i>Von dir</i> " + (esc(told(k, raw[k])) || "(leer)") + "</dd><dd><i>Andere</i> " + (esc(told(k, e[k])) || "(leer)") + "</dd>"; }).join("") + "</dl>" : "") +
+    var e = get(S.edit), raw = read(); S.seen = e; S.keys = keys = keys || []; // seen: diese Fassung steht jetzt vor der Person, nur auf sie gilt die Antwort
+    if (e) [["lat", "lng"], ["lng", "lat"]].forEach(function (x) { if (keys.indexOf(x[0]) >= 0 && keys.indexOf(x[1]) < 0) keys.push(x[1]); });
+    notice("<b>Gleichzeitig geändert</b><p>Die andere Person hat eben dasselbe geändert. Deine Eingaben sind noch da, aber nicht gespeichert.</p>" + (e ? '<dl class="vs">' + keys.map(function (k) { return "<dt>" + esc(labelOf(k)) + "</dt><dd><i>Von dir</i> " + (esc(told(k, k === "cost_items" ? costs() : raw[k])) || "(leer)") + "</dd><dd><i>Andere</i> " + (esc(told(k, e[k])) || "(leer)") + "</dd>"; }).join("") + "</dl>" : "") +
       '<div class="acts"><button type="button" class="btn main" data-a="force">Meine speichern</button><button type="button" class="btn" data-a="reload">Andere behalten</button></div>');
   }
   function gone() { S.edit = null; S.entry = null; S.tried = null; S.no++; S.dirty = true; $("#form .shead span").textContent = "Neuer Eintrag"; notice("<b>Dieser Eintrag wurde gelöscht</b><p>Die andere Person hat ihn eben gelöscht. Deine Eingaben sind noch da: Speichern legt ihn neu an.</p>"); }
   // Den neuen Stand ins Formular holen, die eigenen Eingaben in den anderen Feldern bleiben
   function rebase(e, not) {
-    var raw = read(), mine = edited(raw, S.base).filter(function (k) { return not.indexOf(k) < 0; }); form(e);
-    mine.forEach(function (k) { if (k === "category") $('#form [name="cat"][value="' + raw[k] + '"]').checked = true; else if (k === "cost_items") { $("#form .crows").textContent = ""; JSON.parse(raw[k]).forEach(function (c) { crow(["", ""]); var i = $$("#form .crow:last-child input"); i[0].value = c[0]; i[1].value = c[1]; }); } else fv(k).value = raw[k]; });
-    if (mine.length) { S.dirty = true; if (store.fields) csum(); pos(); blanks($("#form")); } return mine.length;
+    var raw = read(), mine = edited(raw, S.base).filter(function (k) { return not.indexOf(k) < 0; }), carried = S.carried; form(e); S.carried = carried; S.dirty = mine.length > 0;
+    mine.forEach(function (k) { if (k !== "category" && k !== "cost_items" && !fv(k)) return; // dieses Feld gibt es im neuen Stand nicht mehr
+      if (k === "category") $('#form [name="cat"][value="' + raw[k] + '"]').checked = true; else if (k === "cost_items") { $("#form .crows").textContent = ""; JSON.parse(raw[k]).forEach(function (c) { crow(["", ""]); var i = $$("#form .crow:last-child input"); i[0].value = c[0]; i[1].value = c[1]; }); } else fv(k).value = raw[k]; });
+    if (mine.length) { if (store.fields) csum(); pos(); blanks($("#form")); } return mine.length;
   }
 
   // ---------- Ortssuche: Nominatim von OpenStreetMap, höchstens eine Anfrage je Sekunde, nur auf Knopf oder Enter ----------
@@ -694,14 +723,13 @@
   function cleanAddress() { if (/access_token=|refresh_token=|error_description=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search); }
   function onAuth() {
     if (store.isDemo()) return; if (store.user) { if (store.at) showApp(); return; }
-    var no = store.notAllowed; store.notAllowed = false; drafts = {}; $("#detail").of = null; ["#detail", "#form", "#start", ".rows", ".calbody"].forEach(function (q) { $(q).innerHTML = ""; }); map.pins([]); if (no || $("#gate").hidden || $("#gate form").dataset.k === "off") { gate("mail", no ? "Diese E-Mail ist nicht freigeschaltet." : badLink ? "Dieser Anmelde-Link gilt nicht mehr. Bitte einen neuen senden." : ""); badLink = false; cleanAddress(); }
+    var no = store.notAllowed; store.notAllowed = false; drafts = {}; own = []; $("#detail").of = null; $("#toasts").replaceChildren(); ["#detail", "#form", "#start", ".rows", ".calbody"].forEach(function (q) { $(q).innerHTML = ""; }); map.pins([]); if (no || $("#gate").hidden || $("#gate form").dataset.k === "off") { gate("mail", no ? "Diese E-Mail ist nicht freigeschaltet." : badLink ? "Dieser Anmelde-Link gilt nicht mehr. Bitte einen neuen senden." : ""); badLink = false; cleanAddress(); }
   }
   async function retry() { if (connecting || store.isDemo() || !store.supabase) return; connecting = true; renderState(); try { await store.connect(); } catch (e) { /* der Hinweis bleibt stehen */ } connecting = false; if (!$("#app").hidden) renderState(); }
   function onChange() {
-    if ($("#app").hidden) return; render(); if (S.sheet !== "detail" || !S.sel) return;
-    var e = get(S.sel), d; if (e) { if (sig(e) !== $("#detail").sig) detail(S.sel, true); return; }
-    gather(); d = drafts[S.sel]; delete drafts[S.sel]; $("#detail").of = null; hide(); if (busy) return;
-    if (d && d.note) toast("Dieser Eintrag wurde gelöscht. Deine Notiz war noch nicht gespeichert.", { label: "Notiz kopieren", run: function () { navigator.clipboard.writeText(d.note.text).then(function () { toast("Kopiert."); }, function () { toast("Kopieren ging nicht."); }); } }); else toast("Dieser Eintrag wurde gelöscht.");
+    if ($("#app").hidden) return; var kept = rescue(); render(); if (S.sheet !== "detail" || !S.sel) return;
+    var e = get(S.sel); if (e) { if (sig(e) !== $("#detail").sig) detail(S.sel, true); return; }
+    $("#detail").of = null; hide(); if (!busy && !kept) toast("Dieser Eintrag wurde gelöscht.");
   }
 
   // ============================================================================
@@ -710,8 +738,8 @@
   async function action(a, b) {
     var id = S.sel, e = get(id), later = null;
     function sure() { if (b.dataset.sure) return true; b.dataset.sure = 1; b.textContent = "Endgültig löschen?"; return false; }
-    if (a === "geo") geo(); else if (a === "crow") { crow(["", ""]); $$("#form .crow:last-child input")[0].focus(); } else if (a === "force") { var fr = get(S.edit); if (!fr) return gone(); S.entry = fr; $("#form .clash").remove(); save(); }
-    else if (a === "reload") { var f2 = get(S.edit); if (!f2) return gone(); toast(rebase(f2, S.keys || []) ? "Übernommen. Deine anderen Eingaben sind noch nicht gespeichert." : "Übernommen."); $("#form .close").focus(); }
+    if (a === "geo") geo(); else if (a === "crow") { crow(["", ""]); $$("#form .crow:last-child input")[0].focus(); } else if (a === "force") { if (!get(S.edit)) return gone(); S.entry = S.seen; $("#form .clash").remove(); save(); }
+    else if (a === "reload") { if (!get(S.edit)) return gone(); toast(rebase(S.seen, S.keys || []) ? "Übernommen. Deine anderen Eingaben sind noch nicht gespeichert." : "Übernommen."); $("#form .close").focus(); }
     else if (a === "pick" || a === "pos") { if (a === "pos") toForm(e); else later = S.dirty; var s = spot(), n = S.edit; hide(); S.edit = n; S.dirty = !!later; map.pick(function (x, y) { setPos(x, y); }, s); go("map"); toast(s ? "Punkt ziehen oder neu tippen." : "Auf die Karte tippen."); }
     else if (!e) return;
     else if (a === "visit") { var v1 = $("#v1").value, v2 = $("#v2").value || v1; if (!pd(v1)) return toast("Bitte den ersten Tag wählen."); if (v2 < v1) return toast("Der letzte Tag liegt vor dem ersten."); $("#v2").value = v2; await savePart("visit", "Besuch im Kalender markiert."); }
@@ -728,12 +756,12 @@
       var c = Object.assign({}, e, { status: "offen", archived: false, dates_text: "", event_start: null, event_end: null, deadline: null, deadline_text: "", answer_by: null, pay_by: null, setup_at: null, visit_start: null, visit_end: null });
       var r = await store.create(c, "wieder " + id); if (!r) return; detail(r.id); toast("Übernommen: Kontakt, Links und Kosten bleiben, die Daten sind leer.");
     });
-    else if (a === "del") { if (!sure()) return; await work(async function () { var r = await store.remove(id, e.updated_at); delete drafts[id]; if (S.sel === id) hide(); toast("Gelöscht." + (r && r.warning ? " " + r.warning : "")); }); }
+    else if (a === "del") { if (!sure()) return; await work(async function () { var r; S.removing = id; try { r = await store.remove(id, e.updated_at); } finally { S.removing = null; } delete drafts[id]; if (S.sel === id) hide(); toast("Gelöscht." + (r && r.warning ? " " + r.warning : "")); }); }
     else if (a === "rmfile") { var x = (files.list || []).find(function (y) { return y.id === b.dataset.f; }); if (!x || !sure()) return; await work(async function () { var r = await store.removeFile(id, x); toast("Datei gelöscht." + (r && r.warning ? " " + r.warning : "")); await loadFiles(id); }); }
   }
   function signOff() { return store.signOut().then(function () { gate("mail"); toast("Abgemeldet."); }).catch(trouble); }
   // Eine angefangene Notiz geht mit ins Formular, sonst stünde dort die alte.
-  function toForm(e) { gather(); var d = settle(e).note; form(e); if (d && !d.clash) { fv("note").value = d.text; S.dirty = true; } }
+  function toForm(e) { gather(); var d = settle(e).note; form(e); if (d && !d.clash) { fv("note").value = d.text; S.dirty = true; S.carried = e.id; } }
   function wire() {
     $$(".sheet").forEach(pull); document.addEventListener("touchstart", function () { /* damit iOS :active zeigt */ }, { passive: true });
     document.addEventListener("click", function (ev) {
@@ -742,8 +770,10 @@
       // Links zu Anhängen gelten eine Stunde
       if (b.tagName === "A") { if (b.closest("#files") && !store.isDemo() && Date.now() - files.at > 55 * 6e4) { ev.preventDefault(); loadFiles(S.sel); toast("Links erneuert, bitte noch einmal antippen."); } return; }
       if ("acct" in d) return acct($(".amenu").hidden); if (d.gate) return gate(d.gate); if ("reload" in d) return location.reload(); if ("retry" in d) return retry();
-      if ("resetDemo" in d) { acct(false); store.demoReset(); return toast("Die Demo steht wieder am Anfang."); } if ("logout" in d) { acct(false); if (unsaved().length) return toast("Noch nicht gespeichert: " + get(unsaved()[0]).name + ".", { label: "Trotzdem abmelden", run: signOff }); return signOff(); }
+      if ("resetDemo" in d) { acct(false); store.demoReset(); return toast("Die Demo steht wieder am Anfang."); } if ("logout" in d) { acct(false); var left = unsaved(), lost = $("#toasts .stick"); if (left.length || lost) return toast("Noch nicht gespeichert: " + (left.length ? get(left[0]).name : "deine Notiz") + ".", { label: "Trotzdem abmelden", run: signOff }); return signOff(); }
       if (d.more) { S.more[d.more] = !S.more[d.more]; $("#start").innerHTML = start(); mark(); var m = $('[data-more="' + d.more + '"]'); return m && m.focus({ preventScroll: true }); } if (d.applied) return change(d.applied, { status: "beworben" }, "Eingetragen: beworben.");
+      // Während auf der Karte gewählt wird, wartet das Formular: jeder andere Eintrag führt zuerst dorthin zurück.
+      if (map.state().picking && ("new" in d || d.id && !d.a)) return map.endPick();
       if (d.go) { if (S.sheet) hide(); if (map.state().picking) map.endPick(); else go(d.go); } else if ("new" in d) { form(); open("form"); requestAnimationFrame(function () { if (wide()) fv("name").focus(); }); } else if ("close" in d) close();
       else if (b.classList.contains("fbtn")) pop($(".pop", bar).hidden); else if ("reset" in d) { S.lands.clear(); S.cats = new Set(Object.keys(CATS)); S.sts = new Set(Object.keys(ST)); render(); }
       else if (d.pool) { S.pool = d.pool; if (S.sheet === "detail") hide(); if (d.pool !== "aktiv" && S.view === "cal") go("list"); else render(); }
@@ -775,7 +805,7 @@
     var rt, seen = Date.now(); addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { if (!$("#app").hidden) { if (S.sheet) { var m = S.sheet === "form" || !wide(); $("#" + S.sheet).setAttribute("aria-modal", m); $("#scrim").hidden = !m; $("#app").inert = m; $("#app").classList.toggle("beside", !m); } go(S.view); } }, 80); });
     // Zurück in der App oder wieder am Netz: neuen Stand holen, auch wenn die Live-Verbindung schlief
     addEventListener("online", retry); document.addEventListener("visibilitychange", function () { if (document.hidden) { seen = Date.now(); return; } if (store.isDemo() || !store.user) return; if (iso(TODAY) !== iso(SO.today())) render(); if (!store.online) retry(); else if (Date.now() - seen > 3e4) store.refetchSoon(); });
-    addEventListener("beforeunload", function (ev) { if (S.dirty || unsaved().length) ev.preventDefault(); });
+    addEventListener("beforeunload", function (ev) { if (S.dirty || unsaved().length || $("#toasts .stick")) ev.preventDefault(); });
   }
 
   // ============================================================================

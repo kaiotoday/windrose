@@ -37,7 +37,7 @@ function fake(o) {
       }
       if (q.op === "delete") { s[T] = s[T].filter((r) => !hit.includes(r)); if (T === "rows") s.att = s.att.filter((a) => !hit.some((r) => r.id === a.entry_id)); return { data: copy(hit), error: null, status: 200 }; }
       const e = T === "rows" && check(q.p); if (e) return e; s.sent = q.p;
-      if (q.op === "insert") { const r = Object.assign({ id: "neu" + s.stamp, updated_at: "t" + ++s.stamp }, T === "rows" && s.fields ? Object.fromEntries(NEW.map((k) => [k, null])) : {}, q.p); s[T].push(r); return { data: copy(r), error: null, status: 201 }; }
+      if (q.op === "insert") { const r = Object.assign({ id: "neu" + s.stamp, updated_at: "t" + ++s.stamp, created_by: s.session && s.session.user.email }, T === "rows" && s.fields ? Object.fromEntries(NEW.map((k) => [k, null])) : {}, q.p); s[T].push(r); return { data: copy(r), error: null, status: 201 }; }
       hit.forEach((r) => Object.assign(r, q.p, { updated_at: "t" + ++s.stamp })); return { data: copy(hit), error: null, status: 200 };
     }
     return q;

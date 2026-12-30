@@ -135,9 +135,10 @@ window.SO = window.SO || {};
   // supabase-js seinen Schlüssel), und höchstens 30 Tage lang. Ob sie noch Zugriff hat, sagt danach der Server.
   var LAST_DAYS = 30;
   function low(s) { return String(s || "").trim().toLowerCase(); }
+  function tokenKey(url) { return "sb-" + new URL(url).hostname.split(".")[0] + "-auth-token"; }
   function readLast(url) {
     try {
-      var who = JSON.parse(localStorage.getItem("sb-" + new URL(url).hostname.split(".")[0] + "-auth-token")), mail = low(who && who.user && who.user.email);
+      var who = JSON.parse(localStorage.getItem(tokenKey(url))), mail = low(who && who.user && who.user.email);
       var l = mail && JSON.parse(localStorage.getItem(LAST_KEY)); return l && Array.isArray(l.entries) && low(l.mail) === mail && Date.now() - new Date(l.at) < LAST_DAYS * 864e5 ? l : null;
     } catch (e) { return null; }
   }
@@ -161,7 +162,11 @@ window.SO = window.SO || {};
     if (typeof res.status === "number" && netFail(res) || /failed to fetch|load failed|networkerror/i.test(msg)) return failure("connection", "Keine Verbindung. " + text, err);
     return new Error(text + (msg ? " (" + msg + ")" : ""));
   }
-  function mayWrite() { if (!store.online) throw failure("connection", "Keine Verbindung: ändern geht erst wieder online."); }
+  // War die Verbindung weg, wird sie vor dem Schreiben noch einmal versucht: das Netz ist vielleicht längst wieder da.
+  async function mayWrite() {
+    if (!store.online) { try { await store.connect(); } catch (e) { /* gleich gesagt */ } }
+    if (!store.online) throw failure("connection", "Keine Verbindung: ändern geht erst wieder online.");
+  }
 
   // ============================================================================
   //  Start
@@ -230,7 +235,7 @@ window.SO = window.SO || {};
       this.notAllowed = true; try { await this.supabase.auth.signOut(); } catch (e) { /* trotzdem abmelden */ }
       this.user = null; this._forget(); emit(onAuth); return;
     }
-    this.notAllowed = false; await this.refetch(); if (my !== login) return; this._live(); emit(onAuth);
+    this.notAllowed = false; await this.refetch(); if (my !== login) return; emit(onAuth);
   };
   // «Konnte nicht prüfen» ist etwas anderes als «nicht freigeschaltet»: sonst flöge bei schlechtem Netz jemand raus.
   // Darum heisst nur eine klare Antwort nein, nie ein Fehler.
@@ -251,15 +256,18 @@ window.SO = window.SO || {};
     do { q = this.supabase.from("entries").select("*", { count: "exact" }).order("id").limit(1000); if (all.length) q = q.gt("id", all[all.length - 1].id); r = await q; got = r.data || []; all = all.concat(got); } while (!r.error && my === reads && who === login && got.length && got.length < r.count);
     var known = r.error || my !== reads || who !== login ? false : all.length ? "website" in all[0] : !(await this.supabase.from("entries").select("website").limit(1)).error;
     if (who !== login) return; if (my !== reads) return newest; // eine neuere Anfrage läuft schon: auf sie warten
-    if (r.error) { var f = sbFail(r, "Die Einträge konnten nicht geladen werden."); if (f.kind === "connection") { this.online = false; emit(onChange); } throw f; }
+    if (r.error) {
+      var f = sbFail(r, "Die Einträge konnten nicht geladen werden."); if (f.kind === "connection") { this.online = false; emit(onChange); }
+      if (!this.online && this.at) { pause = Math.min(pause * 2 || this.retryAfter, 60000); this.refetchSoon(pause); } throw f;
+    }
     if (w !== writes) return this.refetch(); // vor der eigenen Änderung gelesen
-    entries = all; this.fields = known; this.online = true; this.at = new Date().toISOString(); pause = 0; saveLast(); emit(onChange);
+    entries = all; this.fields = known; this.online = true; this.at = new Date().toISOString(); pause = 0; saveLast(); this._live(); emit(onChange);
   };
   // Nach einer Lücke im Netz von selbst wieder: erst bald, dann immer seltener, höchstens jede Minute.
   store.retryAfter = 5000;
   store.refetchSoon = function (ms) {
-    var self = this, who = login; clearTimeout(timer); if (!this.user) return;
-    timer = setTimeout(function () { self.refetch().catch(function () { /* der Hinweis steht oben in der App */ if (who !== login || self.online) return; pause = Math.min(pause * 2 || self.retryAfter, 60000); self.refetchSoon(pause); }); }, ms || 250);
+    var self = this; clearTimeout(timer); if (!this.user) return;
+    timer = setTimeout(function () { self.refetch().catch(function () { /* der Hinweis steht oben in der App, der nächste Versuch ist geplant */ }); }, ms || 250);
   };
   // Eine Zeile, wie sie die Datenbank eben zurückgab, gilt sofort. Die ganze Liste kommt danach, und scheitert das, bleibt gespeichert gespeichert.
   function put(row) {
@@ -278,7 +286,17 @@ window.SO = window.SO || {};
   // ============================================================================
   // Nach einem Speichern mit verlorener Antwort: welches Formular, was gesendet wurde und welche Einträge es vorher gab.
   var doubt = null;
-  function arrived() { return entries.find(function (e) { return !doubt.ids[e.id] && holds(e, doubt.p); }); }
+  // Gefunden ist er auch, wenn die andere Person ihn schon geändert hat: neu, von mir angelegt, gleicher Name oder gleicher Ort.
+  function arrived() {
+    var d = doubt.p, l = entries.filter(function (e) { return !doubt.ids[e.id]; }), me = low(store.user && store.user.email);
+    return l.find(function (e) { return holds(e, d); }) || l.find(function (e) { return me && low(e.created_by) === me && (same(e.name, d.name) || same(e.lat, d.lat) && same(e.lng, d.lng)); });
+  }
+  // Was seit dem ersten Druck im Formular dazukam, wird geschrieben, ausser die andere Person hat dort inzwischen selbst etwas geändert.
+  async function finishDoubt(e, p) {
+    var d = doubt.p, mine = {}, l = Object.keys(p).filter(function (k) { return !same(p[k], d[k]) && !same(p[k], e[k]); }), x;
+    x = l.filter(function (k) { return !same(e[k], d[k]); }); if (x.length) { x = Object.assign(conflictError(), { keys: x, row: e }); throw x; }
+    l.forEach(function (k) { mine[k] = p[k]; }); if (l.length) e = await store.update(e.id, mine, e.updated_at); doubt = null; return e;
+  }
   // form: Kennzeichen des Formulars. Ein zweiter Druck im selben Formular legt nichts doppelt an.
   store.create = async function (input, form) {
     var p = clean(input, this.fields), who = login, r, e;
@@ -286,12 +304,12 @@ window.SO = window.SO || {};
       var t = new Date().toISOString(), row = Object.assign({ id: uid(), status: "offen", archived: false, is_suggestion: false, created_at: t, updated_at: t }, p);
       demoSave(entries.concat(row)); return row;
     }
-    mayWrite();
-    if (doubt && doubt.form === form) { await this.refetch(); if (who !== login) return null; e = arrived(); doubt = null; if (e) return holds(e, p) ? e : this.update(e.id, p, e.updated_at); }
+    await mayWrite(); if (who !== login) return null;
+    if (doubt && doubt.form === form) { await this.refetch(); if (who !== login) return null; e = arrived(); if (e) return finishDoubt(e, p); doubt = null; }
     var ids = {}; entries.forEach(function (x) { ids[x.id] = true; });
     r = await this.supabase.from("entries").insert(p).select().single(); if (who !== login) return null;
     if (!r.error) return put(r.data); if (!netFail(r)) throw sbFail(r, "Der Eintrag wurde nicht gespeichert.");
-    doubt = { form: form, p: p, ids: ids }; try { await this.refetch(); } catch (x) { throw unclear("der Eintrag", r.error); }
+    doubt = { form: form, p: p, ids: ids }; try { await this.refetch(); } catch (x) { throw Object.assign(unclear("der Eintrag", r.error), { sent: true }); }
     if (who !== login) return null; e = arrived(); if (!e) throw sbFail(r, "Der Eintrag wurde nicht gespeichert."); doubt = null; return e;
   };
   // Ging die Änderung nicht durch, zeigt die Zeile, warum: schon so gespeichert (eigene, verlorene Antwort), geändert oder gelöscht.
@@ -301,7 +319,7 @@ window.SO = window.SO || {};
       var e = this.getById(id); if (!e) return null; var n = Object.assign({}, e, p, { updated_at: new Date().toISOString() });
       demoSave(entries.map(function (x) { return x === e ? n : x; })); return n;
     }
-    mayWrite(); if (!seen) throw new Error("Interner Fehler: Änderung ohne Stand abgelehnt.");
+    if (!seen) throw new Error("Interner Fehler: Änderung ohne Stand abgelehnt."); await mayWrite(); if (who !== login) return null;
     var r = await this.supabase.from("entries").update(p).eq("id", id).eq("updated_at", seen).select(); if (who !== login) return null;
     if (!r.error && r.data && r.data.length) return put(r.data[0]);
     if (r.error && !netFail(r)) throw sbFail(r, "Die Änderung wurde nicht gespeichert.");
@@ -313,7 +331,7 @@ window.SO = window.SO || {};
   };
   store.remove = async function (id, seen) {
     if (this.isDemo()) { demoSave(entries.filter(function (e) { return e.id !== id; })); return {}; }
-    mayWrite(); if (!seen) throw new Error("Interner Fehler: Löschen ohne Stand abgelehnt.");
+    if (!seen) throw new Error("Interner Fehler: Löschen ohne Stand abgelehnt."); await mayWrite();
     // Erst die Zeile (die Anhänge verschwinden mit), dann die Dateien: so zeigt nie ein Anhang ins Leere.
     var who = login, l = await this.supabase.from("attachments").select("path").eq("entry_id", id); if (l.error) throw sbFail(l, "Der Eintrag wurde nicht gelöscht.");
     var paths = (l.data || []).map(function (a) { return a.path; }), r = await this.supabase.from("entries").delete().eq("id", id).eq("updated_at", seen).select("id");
@@ -339,8 +357,9 @@ window.SO = window.SO || {};
   };
   store.signOut = async function () {
     if (this.mode !== "supabase") return; var r = await this.supabase.auth.signOut();
-    // Ohne Netz meldet supabase-js einen Fehler, hat die Anmeldung auf diesem Gerät aber schon entfernt: dann ist man abgemeldet.
-    if (r && r.error) { var s = await this.supabase.auth.getSession(); if (s && s.data && s.data.session) throw sbFail({ error: r.error }, "Abmelden ging nicht."); }
+    // Nach einem Fehler gilt nur als abgemeldet, wer es wirklich ist: supabase-js kann «keine Sitzung» sagen und den Schlüssel
+    // trotzdem behalten. Dann wäre beim nächsten Öffnen wieder angemeldet, wer sich eben abgemeldet glaubte.
+    if (r && r.error) { var s = await this.supabase.auth.getSession(); if (s && s.data && s.data.session || localStorage.getItem(tokenKey(this._u))) throw sbFail({ error: r.error }, "Abmelden ging nicht."); }
     this.user = null; this._forget();
   };
 
@@ -358,7 +377,7 @@ window.SO = window.SO || {};
   };
   store.addFile = async function (id, file) {
     if (this.isDemo()) { (demoFiles[id] = demoFiles[id] || []).push({ id: uid(), filename: file.name, url: URL.createObjectURL(file) }); return; }
-    mayWrite(); var box = this.supabase.storage.from("attachments"), path = id + "/" + Date.now() + "-" + file.name.replace(/[^\w.\-]+/g, "_");
+    await mayWrite(); var box = this.supabase.storage.from("attachments"), path = id + "/" + Date.now() + "-" + file.name.replace(/[^\w.\-]+/g, "_");
     var up = await box.upload(path, file, { cacheControl: "3600", upsert: false, contentType: file.type || undefined }); if (up.error) throw sbFail({ error: up.error }, "Die Datei wurde nicht hochgeladen.");
     var ins = await this.supabase.from("attachments").insert({ entry_id: id, path: path, filename: file.name }).select().single(); if (!ins.error) return;
     // Antwort verloren: erst nachsehen, ob die Zeile steht. Die Datei darf nur weg, wenn sicher keine auf sie zeigt.
@@ -369,7 +388,7 @@ window.SO = window.SO || {};
   store.removeFile = async function (id, file) {
     if (this.isDemo()) { URL.revokeObjectURL(file.url); demoFiles[id] = (demoFiles[id] || []).filter(function (f) { return f.id !== file.id; }); return; }
     // Erst die Zeile, dann die Datei: bricht es dazwischen ab, liegt höchstens eine Datei zu viel da, nie ein Anhang, der nichts öffnet.
-    mayWrite(); var d = await this.supabase.from("attachments").delete().eq("id", file.id); if (d.error) throw sbFail(d, "Der Anhang wurde nicht gelöscht.");
+    await mayWrite(); var d = await this.supabase.from("attachments").delete().eq("id", file.id); if (d.error) throw sbFail(d, "Der Anhang wurde nicht gelöscht.");
     return { warning: await this._dropFiles([file.path], "Die Datei selbst blieb im Speicher.") };
   };
 })(window.SO);

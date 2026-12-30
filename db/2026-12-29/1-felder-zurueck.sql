@@ -4,6 +4,8 @@
 -- Jeder Lauf legt eine weitere Kopie mit Zeitpunkt dazu. Eine frühere Kopie wird nie gelöscht oder überschrieben.
 -- Wieder vorwärts: 1-felder.sql, danach holt 1-felder-inhalt.sql den Inhalt zurück.
 begin;
+-- Niemand schreibt zwischen Kopie und Umbau: sonst ginge verloren, was in diesem Augenblick gespeichert wird.
+lock table public.entries in access exclusive mode;
 
 create schema if not exists sicherung;
 revoke all on schema sicherung from public, anon, authenticated;

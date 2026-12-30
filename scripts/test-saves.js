@@ -15,8 +15,20 @@ const cases = {
   "Neu: Antwort verloren, Netz bleibt weg, nochmals drücken": async () => {
     const { f, st } = await app(); f.lost["entries.insert"] = 1; f.hook = (k) => { if (k === "entries.insert") f.down = true; };
     const e = await fails("Neu: unklar wird gesagt", () => st.create(NEW, "f1"), /unklar/); ok("Neu: Verbindungsfehler", e && e.kind === "connection");
-    f.hook = null; f.down = false; await st.refetch(); const r = await st.create(Object.assign({}, NEW, { note: "noch dazu" }), "f1"); await wait(300);
+    f.hook = null; f.down = false; const r = await st.create(Object.assign({}, NEW, { note: "noch dazu" }), "f1"); await wait(300); // sofort, ohne Nachladen von Hand
     ok("Neu: zweiter Druck macht keinen zweiten Eintrag", names(f) === 1); ok("Neu: was seither dazukam, ist drin", r.note === "noch dazu" && f.rows.find((x) => x.id === r.id).note === "noch dazu");
+  },
+  "Neu: Antwort verloren, die andere Person ändert den Eintrag schon": async () => {
+    async function lost() { const a = await app(); a.f.lost["entries.insert"] = 1; a.f.hook = (k) => { if (k === "entries.insert") a.f.down = true; }; await a.st.create(NEW, "f1").catch(() => {}); a.f.hook = null; a.f.down = false; const r = a.f.rows.find((x) => x.name === "Neuer Markt"); Object.assign(r, { deadline: "2027-04-04", updated_at: "t90" }); return a; }
+    let { f, st } = await lost(), r = await st.create(NEW, "f1"); ok("schon geändert: kein zweiter Eintrag, die Änderung bleibt", names(f) === 1 && r.deadline === "2027-04-04");
+    ({ f, st } = await lost()); r = await st.create(Object.assign({}, NEW, { note: "dazu" }), "f1"); ok("schon geändert: Eigenes in einem anderen Feld kommt dazu", names(f) === 1 && r.deadline === "2027-04-04" && r.note === "dazu");
+    ({ f, st } = await lost()); const e = await fails("schon geändert: dasselbe Feld wird gefragt", () => st.create(Object.assign({}, NEW, { deadline: "2027-05-05" }), "f1"), /anderen Person/); ok("schon geändert: Felder genannt", e && e.conflict && e.keys.join() === "deadline" && !!e.row && names(f) === 1);
+    ({ f, st } = await app()); f.fail["entries.insert"] = [{ error: { message: "TypeError: Failed to fetch" }, status: 0, data: null }]; f.hook = (k) => { if (k === "entries.insert") f.down = true; }; await st.create(NEW, "f1").catch(() => {}); f.hook = null; f.down = false; f.rows.push(row({ id: "z", name: "Neuer Markt", lat: 47, lng: 8, created_by: "andere@example.org" }));
+    await st.create(NEW, "f1"); ok("gleicher Name von der anderen Person ist nicht mein Eintrag", names(f) === 2);
+  },
+  "Neu: Antwort zweimal verloren": async () => {
+    const { f, st } = await app(), P = Object.assign({}, NEW, { note: "dazu" }); f.lost["entries.insert"] = 1; f.hook = (k) => { if (k === "entries.insert") f.down = true; }; await st.create(NEW, "f1").catch(() => {}); f.down = false;
+    f.lost["entries.update"] = 1; f.hook = (k) => { if (k === "entries.update") f.down = true; }; await fails("zweimal verloren: unklar", () => st.create(P, "f1"), /unklar/); f.hook = null; f.down = false; const r = await st.create(P, "f1"); ok("zweimal verloren: trotzdem ein Eintrag, mit allem", names(f) === 1 && r.note === "dazu");
   },
   "Neu: ein anderes Formular nach einem unklaren Speichern": async () => {
     const { f, st } = await app(); f.lost["entries.insert"] = 1; f.hook = (k) => { if (k === "entries.insert") f.down = true; }; await st.create(NEW, "f1").catch(() => {}); f.hook = null; f.down = false; await st.refetch();
@@ -41,13 +53,17 @@ const cases = {
     ({ f, st } = await app()); Object.assign(f.rows[0], { note: "von der anderen Person", updated_at: "t9" }); const e = await fails("Ändern: echter Konflikt bleibt einer", () => st.update("a", { note: "meine" }, "t1"), /anderen Person/); ok("Ändern: nichts überschrieben", e.conflict && f.rows[0].note === "von der anderen Person");
   },
   "Löschen: Antwort verloren": async () => { const { f, st } = await app(); f.lost["entries.delete"] = 1; let e = null; try { await st.remove("a", "t1"); } catch (x) { e = x; } ok("Löschen: weg ist weg " + (e && e.message), !e && !f.rows.length && !st.getById("a")); },
-  "Nachladen holt sich selbst wieder ein": async () => { const { f, st } = await app(); st.retryAfter = 40; f.down = true; st.refetchSoon(); await wait(320); ok("Netz weg: gemerkt", !st.online); f.down = false; await wait(400); ok("Netz wieder da: ohne Zutun online", st.online); },
+  "Nachladen holt sich selbst wieder ein": async () => { const { f, st } = await app(); st.retryAfter = 40; f.down = true; await st.refetch().catch(() => {}); ok("Netz weg: gemerkt", !st.online); f.down = false; await wait(400); ok("Netz wieder da: ohne Zutun online", st.online); },
   "Abmelden mit einer späten Antwort": async () => {
     let { f, m, st } = await app(); f.lag["entries.select"] = 120; const p = st.refetch().catch(() => {}); await wait(10); await st.signOut(); await p; await wait(200);
     ok("Abgemeldet: die späte Liste kommt nicht zurück", !st.user && !st.list().length && !st.online && !m.getItem("windrose-last"));
     ({ f, m, st } = await app()); f.lag["entries.insert"] = 120; const c = st.create(NEW, "f1").catch(() => {}); await wait(10); await st.signOut(); await c; await wait(350); ok("Abgemeldet: das späte Speichern bringt nichts zurück", !st.list().length && !m.getItem("windrose-last"));
     ({ f, m, st } = await app()); st.refetchSoon(); await st.signOut(); f.live(); await wait(600); ok("Abgemeldet: kein geplantes Nachladen mehr", !st.list().length && !m.getItem("windrose-last") && !st.online);
     f = fake({ rows: [row()] }); m = memory(TOKEN); st = load(CFG, m, f).SO.store; f.lag.rpc = 100; const i = st.init(); await wait(20); await st.supabase.auth.signOut(); await i; await wait(150); ok("Abgemeldet während der Prüfung: nichts geladen", !st.list().length && !m.getItem("windrose-last"));
+  },
+  "Abmelden ohne Netz": async () => {
+    const { m, st } = await app(), A = st.supabase.auth; A.signOut = async () => ({ error: { message: "Failed to fetch" } }); A.getSession = async () => ({ data: { session: null }, error: { message: "Failed to fetch" } });
+    await fails("Schlüssel noch da: nicht als abgemeldet melden", () => st.signOut(), /Abmelden ging nicht/); ok("Schlüssel noch da: weiter angemeldet", !!st.user && st.list().length === 1); m.removeItem("sb-nirgends-auth-token"); await st.signOut(); ok("Schlüssel weg: abgemeldet", !st.user && !st.list().length);
   },
   "Letzter Stand nur für die Person, der er gehört": async () => {
     const last = (o) => ({ "windrose-last": JSON.stringify(Object.assign({ at: new Date().toISOString(), fields: true, mail: "wer@example.org", entries: [row()] }, o)) });
