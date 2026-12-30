@@ -379,6 +379,21 @@ create policy attachments_storage_delete on storage.objects
   for delete to authenticated
   using (bucket_id = 'attachments' and public.is_allowed());
 
+-- Andere Regeln auf dem Speicher gelten zusätzlich und könnten Anhänge öffnen. Sie werden nicht gelöscht, weil sie
+-- zu einem anderen Bucket gehören können, aber genannt.
+do $$
+declare
+  pol record;
+begin
+  for pol in
+    select policyname, cmd from pg_policies
+    where schemaname = 'storage' and tablename = 'objects'
+      and policyname not in ('attachments_storage_select','attachments_storage_insert','attachments_storage_update','attachments_storage_delete')
+  loop
+    raise warning 'Fremde Regel auf storage.objects, bitte ansehen: % (%)', pol.policyname, pol.cmd;
+  end loop;
+end $$;
+
 -- ---------------------------------------------------------------------------
 -- Realtime: Änderungen an entries live an alle Clients senden
 -- ---------------------------------------------------------------------------

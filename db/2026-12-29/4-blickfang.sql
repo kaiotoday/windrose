@@ -1,6 +1,6 @@
 -- Windrose, 4 von 4: Fristen und Daten der fünf Blickfang-Messen, Stand 29.12.2026 nach der Seite des Veranstalters.
 -- Geändert wird ein Eintrag nur, wenn Frist UND Termin noch genau den alten Wert haben. Was ihr selbst
--- angepasst habt, bleibt. Der alte Stand liegt danach in sicherung.blickfang. Zurück: 4-blickfang-zurueck.sql
+-- angepasst habt, bleibt, auch eine eigene Notiz zur Frist. Der alte Stand liegt danach in sicherung.blickfang. Zurück: 4-blickfang-zurueck.sql
 begin;
 create schema if not exists sicherung;
 revoke all on schema sicherung from public, anon, authenticated;
@@ -26,7 +26,8 @@ on conflict (id) do nothing;
 
 update public.entries e set
   deadline = n.deadline,
-  deadline_text = '',
+  -- nur die früheren Hinweise aus der Recherche fallen weg
+  deadline_text = case when e.deadline_text in ('Bewerbungsstart noch nicht publiziert', 'letzte freie Flächen; Bewerbung weiterhin möglich') then '' else e.deadline_text end,
   dates_text = coalesce(n.dates_text, e.dates_text),
   event_start = coalesce(n.event_start, e.event_start),
   event_end = coalesce(n.event_end, e.event_end)

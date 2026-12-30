@@ -105,6 +105,8 @@ Ohne diesen Schritt läuft die App im Demo-Modus. Für den geteilten Betrieb:
    bereits bestehenden Datenbank vorher einmal
    **`db/patch-2026-07-23-kuratieren.sql`** ausführen. Details und Reihenfolge:
    **`db/README-kuratieren.md`**.
+   (Beide Patches vom 23.07.2026 sind auf eurer Datenbank längst ausgeführt.
+   Ein weiterer Lauf schadet nicht: sie nehmen keine Rechte mehr weg.)
 5. Bei einem bestehenden Projekt für die Kalender-Besuchsplanung einmal
    **`db/patch-2026-07-23-kalender.sql`** ausführen. Bei einer frischen
    Einrichtung ist die Änderung bereits in `db/setup.sql` enthalten.
@@ -158,13 +160,15 @@ Leere. Die App gibt beim Anmelden zusätzlich die aktuelle Seiten-URL als
 > wird: in `config.js` `emailCode: true` setzen und `{{ .Token }}` in die
 > Mail-Vorlage aufnehmen.
 
-**Neue Konten sperren (empfohlen):** In `config.js` steht `shouldCreateUser: true`,
-damit sich Leandra und Arno **das erste Mal** anmelden (und ihr Konto entsteht)
-können. Sobald sich **beide einmal eingeloggt** haben, den Wert auf
-`shouldCreateUser: false` setzen und committen — dann kann sich keine fremde
-Adresse mehr ein Konto anlegen. Unabhängig davon lässt die App ohnehin nur in
-`allowed_users` freigeschaltete Adressen an die Daten (nicht freigeschaltete
-werden nach dem Login sofort wieder abgemeldet).
+**Neue Konten sind gesperrt:** In `config.js` steht `shouldCreateUser: false`, so entsteht
+beim Anmelden nie ein Konto für eine fremde Adresse. Die App allein hält aber einen direkten
+Aufruf an Supabase nicht auf, darum gehört ein Schalter im Dashboard dazu: unter
+**Authentication, Sign In / Providers** den Punkt **«Allow new users to sign up»** ausschalten.
+
+- **Vorher prüfen:** Unter **Authentication, Users** muss jede Person stehen, die sich anmelden
+  soll. Wer dort fehlt, bekommt keinen Link mehr.
+- **Neue Person:** dort mit **Add user** ein Konto anlegen und die Adresse in `allowed_users`
+  eintragen (Schritt 6 oben).
 
 ---
 
