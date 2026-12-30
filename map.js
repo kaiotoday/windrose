@@ -227,7 +227,8 @@ window.SO = window.SO || {};
     function endPick() { onPick = null; if (before) { cx = before[0]; cy = before[1]; z = before[2]; before = null; clamp(); } else fit(es); $(".pickbar").hidden = true; box.classList.remove("picking"); pick = null; draw(); W.picked(); }
 
     return {
-      pins: function (l) { es = l.filter(hasPos); cpop.hidden = true; draw(); }, size: size, draw: draw, state: function () { return { z: z, streets: streets, why: why, picking: !!onPick }; },
+      pins: function (l) { var was = es; es = l.filter(hasPos); if (es.length !== was.length || es.some(function (e, i) { return e !== was[i]; })) ck = ""; // neue Einträge: Namen und Gruppen neu, nicht nur bei anderem Ort
+         cpop.hidden = true; draw(); }, size: size, draw: draw, state: function () { return { z: z, streets: streets, why: why, picking: !!onPick }; },
       closeGroup: function () { var o = !cpop.hidden; cpop.hidden = true; return o; },
       pick: function (cb, init) { var known = fitted; size(); before = known ? [cx, cy, z] : null; onPick = cb; pick = init; $(".pickbar").hidden = false; box.classList.add("picking"); size(); if (init) fly(X(init[1]), Y(init[0]), Math.max(z, 600)); else draw(); },
       endPick: endPick,

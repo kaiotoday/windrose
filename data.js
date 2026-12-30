@@ -95,6 +95,8 @@ window.SO = window.SO || {};
     return out;
   }
 
+  SO.clean = clean;
+
   // ============================================================================
   //  Store
   // ============================================================================
@@ -149,7 +151,7 @@ window.SO = window.SO || {};
   // Die Antwort ging verloren und nachsehen ging auch nicht: vielleicht steht es schon in der Datenbank.
   function unclear(what, o) { return failure("connection", "Keine Verbindung. Ob " + what + " gespeichert ist, ist unklar. Bitte noch einmal speichern, sobald das Netz da ist: doppelt wird nichts.", o); }
   // Steht in dieser Zeile schon alles, was geschrieben werden sollte? Leer ist leer, gleich ob null oder "".
-  function same(a, b) { function v(x) { return x === null || x === undefined ? "" : typeof x === "object" ? JSON.stringify(x) : String(x); } return v(a) === v(b); }
+  function same(a, b) { function v(x) { return x === null || x === undefined ? "" : typeof x === "object" ? JSON.stringify(x) : String(x).replace(/\r\n?/g, "\n"); } return v(a) === v(b); }
   function holds(row, p) { return Object.keys(p).every(function (k) { return same(row[k], p[k]); }); }
   SO.same = same;
   function sbFail(res, text) {

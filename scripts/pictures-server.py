@@ -5,6 +5,7 @@ Aufruf: pictures-server.py <port> <Entwurfsordner> <Protokolldatei>
   /app/?theme=dark         hell oder dunkel erzwingen
   /app/?test=ui            Klickprüfung, das Ergebnis steht im Protokoll (scripts/ui-test.js)
   /app/?db=new|old|out|off dieselbe App gegen eine Attrappe der Datenbank: mit neuen Feldern, ohne, abgemeldet, ohne Netz
+  /app/?db=new&do=demo-01,notes   zwei Fassungen einer Notiz; do=demo-01,fields dasselbe im Formular
   /app/?move=1             mit Bewegung; sonst meldet der Browser "weniger Bewegung" und alles steht still
   /app/?move=1&at=120      nach dem letzten Schritt jede Bewegung bei 120 ms anhalten (Bild aus der Mitte)
   /app/?many=600           so viele erfundene Einträge statt der 30 aus der Demo (scripts/many-test.js misst, wie flink es bleibt)
@@ -47,7 +48,11 @@ L.push(Object.assign({},b,{id:"viel-"+i,slug:"viel-"+i,name:b.name+" "+(i+1),lat
 DRIVER = """<script>
 (function(){var steps=(new URLSearchParams(location.search).get("do")||"").split(",").filter(Boolean);
 function c(q){var n=[].find.call(document.querySelectorAll(q),function(x){return x.offsetWidth});if(n)n.click();else window.__report("ERROR","missing "+q)}
-var act={filter:function(){c(".fbtn")},"new":function(){c("[data-new]")},row:function(){c("#list .row:nth-of-type(6)")},applied:function(){c('#detail [data-st="beworben"]')},yes:function(){c('#detail [data-st="zugesagt"]')},group:function(){c(".pin.many")},near:function(){c("[data-near]")},zoom:function(){c('[data-z="1.7"]')},out:function(){c('[data-z="0.59"]')},next:function(){c('[data-m="1"]')},menu:function(){c("[data-acct]")},all:function(){c("#start [data-more]")},contact:function(){document.querySelector("#detail .who").scrollIntoView()},down:function(){document.querySelector("#form details").open=true;document.querySelector("#form .pform")&&document.querySelector("#form .pform").scrollIntoView()}};
+var other=function(id,p){var r=wrServer.rows.find(function(x){return x.id===id});Object.assign(r,p,{updated_at:"t"+ ++wrServer.stamp})},act={
+/* zu zweit, nur mit db=new: beide ändern dieselbe Notiz, beide dieselben Felder im Formular */
+notes:function(){document.querySelector("#note").value="Stand am Eingang wäre besser, letztes Jahr war es hinten sehr ruhig.";other("demo-01",{note:"Frau vom Büro hat angerufen: Tische bringen sie mit."});SO.store.refetch();setTimeout(function(){document.querySelector(".clash").scrollIntoView({block:"center"})},200)},
+fields:function(){c('#detail [data-a="edit"]');document.querySelector("#f-city").value="Altstadt";document.querySelector("#f-deadline").value="2027-02-15";other("demo-01",{city:"Neustadt",deadline:"2027-02-20"});c("#form .btn.main")},
+filter:function(){c(".fbtn")},"new":function(){c("[data-new]")},row:function(){c("#list .row:nth-of-type(6)")},applied:function(){c('#detail [data-st="beworben"]')},yes:function(){c('#detail [data-st="zugesagt"]')},group:function(){c(".pin.many")},near:function(){c("[data-near]")},zoom:function(){c('[data-z="1.7"]')},out:function(){c('[data-z="0.59"]')},next:function(){c('[data-m="1"]')},menu:function(){c("[data-acct]")},all:function(){c("#start [data-more]")},contact:function(){document.querySelector("#detail .who").scrollIntoView()},down:function(){document.querySelector("#form details").open=true;document.querySelector("#form .pform")&&document.querySelector("#form .pform").scrollIntoView()}};
 ["start","map","list","cal"].forEach(function(v){act[v]=function(){c('[data-go="'+v+'"]:not(.brand)')}});
 var i=0;function next(){if(i<steps.length){var s=steps[i++];if(/^demo-/.test(s))SO.app.detail(s);else act[s]();if(i===steps.length&&at)setTimeout(freeze,/applied|yes/.test(s)?60:0);setTimeout(next,350)}}
 var at=+new URLSearchParams(location.search).get("at");function freeze(){document.getAnimations().forEach(function(a){a.pause();a.currentTime=at})}setTimeout(next,500);
