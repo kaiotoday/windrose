@@ -29,9 +29,9 @@ ALS="set role authenticated; set request.jwt = '{\"email\":\"wer@example.org\"}'
 W="insert into public.allowed_users values ('wer@example.org'); insert into public.entries (id, name, lat, lng, status, deadline, event_start, event_end, deadline_text, contact, cost) values
  ('e01ed160-0859-563b-8b6e-0a3aa1ac425d','Messe S',48,9,'offen','2026-10-20','2027-03-12','2027-03-14','','alt','180'),
  ('c7bfd65f-f270-5c93-a1e0-fc823e878627','Messe B',47,7,'beworben','2027-02-02','2027-03-19','2027-03-21','selbst','',''),
- ('582190ed-ba76-5344-9776-02115d567c2b','Messe H',53,9,'offen',null,'2027-10-01','2027-10-03','noch offen','',''),
+ ('582190ed-ba76-5344-9776-02115d567c2b','Messe H',53,9,'offen',null,'2027-10-01','2027-10-03','Bewerbungsstart noch nicht publiziert','',''),
  ('56a5d5e2-0f2d-5621-9b98-c37c71c534c7','Messe Z',47,8,'offen','2026-10-20','2026-11-20','2026-11-22','','',''),
- ('c41d684b-97bd-5af0-996d-ec402686d38b','Messe W',48,16,'offen',null,'2026-11-06','2026-11-08','noch offen','','')"
+ ('c41d684b-97bd-5af0-996d-ec402686d38b','Messe W',48,16,'offen',null,'2026-11-06','2026-11-08','letzte freie Flächen; Bewerbung weiterhin möglich','','')"
 ALL="select md5(string_agg(t::text, '|' order by id)) from (select id, name, status, deadline, deadline_text, dates_text, event_start, event_end, contact, cost, note from public.entries) t"
 
 echo "== bestehende Datenbank (setup.sql vor dem Umbau), dann die vier Dateien"
@@ -56,18 +56,38 @@ is alt "Blickfang: vier geändert, eigene Frist bleibt" "select string_agg(right
 is alt "Blickfang: eigene Notiz bleibt" "select deadline_text from public.entries where name='Messe B'" "selbst"
 run alt "$N/4-blickfang.sql"
 q alt -c "update public.entries set deadline='2027-05-05' where name='Messe H'" >/dev/null
+# Nur der letzte Tag, nur die Notiz zur Frist: auch das zählt als geändert
+q alt -c "update public.entries set event_end='2027-11-22' where name='Messe Z'; update public.entries set deadline_text='Anruf im Mai' where name='Messe W'" >/dev/null
+run alt "$N/4-blickfang-zurueck.sql"
+is alt "Blickfang zurück: geänderter letzter Tag und eigene Notiz bleiben" "select string_agg(right(name,1) || ' ' || event_end || ' ' || deadline_text, ', ' order by name) from public.entries where name in ('Messe W','Messe Z')" "W 2027-11-07 Anruf im Mai, Z 2027-11-22 "
+is alt "Blickfang zurück: die Sicherung der übersprungenen bleibt" "select string_agg(right(e.name,1) || ' ' || s.event_start, ', ' order by e.name) from sicherung.blickfang s join public.entries e using (id)" "H 2027-10-01, W 2026-11-06, Z 2026-11-20"
+q alt -c "update public.entries set event_end='2027-11-21' where name='Messe Z'; update public.entries set deadline_text='' where name='Messe W'" >/dev/null
 run alt "$N/4-blickfang-zurueck.sql"
 is alt "Blickfang zurück: alt, seither Geändertes bleibt" "select string_agg(right(name,1) || ' ' || coalesce(deadline::text,'leer') || ' ' || event_start, ', ' order by name) from public.entries" "B 2027-02-02 2027-03-19, H 2027-05-05 2027-10-01, S 2026-10-20 2027-03-12, W leer 2026-11-06, Z 2026-10-20 2026-11-20"
 run alt "$N/3-wach-zurueck.sql"; no alt "wach zurück: Funktion weg" "select public.wach()"
 run alt "$N/1-felder-zurueck.sql"
 is alt "Felder zurück: Inhalt gesichert" "select contact_name || ' ' || website from sicherung.entries_felder where contact_name is not null" "Mira https://example.org"
 no alt "Sicherung nicht für Angemeldete" "$ALS select * from sicherung.entries_felder"
+run alt "$N/1-felder.sql"; run alt "$N/1-felder-zurueck.sql"
+is alt "Felder: vor, zurück, vor, zurück: die erste Kopie lebt" "select contact_name || ' ' || website || ' ' || (cost_items->0->>1) from sicherung.entries_felder where contact_name = 'Mira'" "Mira https://example.org 180"
+run alt "$N/1-felder.sql"; q alt -c "update public.entries set contact_name='Neu' where name='Messe B'; insert into sicherung.entries_felder (id, contact_name, gesichert_am) select id, 'Alt', now() from public.entries where name='Messe B'" >/dev/null
+run alt "$N/1-felder-inhalt.sql"; run alt "$N/1-felder-inhalt.sql"
+is alt "Felder: Inhalt wieder da, Neueres bleibt" "select string_agg(contact_name || ' ' || coalesce(pay_by::text,'leer'), ', ' order by name) from public.entries where contact_name is not null" "Neu leer, Mira 2027-01-02"
+for f in kuratieren kalender kuratieren; do run alt "db/patch-2026-07-23-$f.sql"; done
+is alt "alte Patches danach: Kontakt und Besuch weiter schreibbar" "$ALS update public.entries set contact_name='Mira', visit_start='2027-03-12', visit_end='2027-03-13', currency='CHF' where name='Messe S' returning contact_name || visit_start" "Mira2027-03-12"
+q alt -c "grant insert, update on public.entries to authenticated" >/dev/null; run alt "db/patch-2026-07-23-kuratieren.sql"
+no alt "alte Patches: breites Recht weg, Quelle gesperrt" "$ALS update public.entries set source='x'"
+is alt "alte Patches: App-Felder danach offen" "$ALS update public.entries set website='https://example.org/neu', visit_end='2027-03-14' where name='Messe S' returning website" "https://example.org/neu"
+run alt "$N/1-felder-zurueck.sql"
 is alt "Felder zurück: Alltag geht weiter" "$ALS update public.entries set status='beworben' where name='Messe S' returning status" "beworben"
 
 echo "== neue Datenbank (setup.sql von heute), zweimal"
 mk neu; run neu db/setup.sql; run neu db/setup.sql; q neu -c "$W" >/dev/null
 is neu "neu: alle Felder schreibbar" "$ALS update public.entries set status='warteliste', contact_name='Mira', currency='CHF' where name='Messe S' returning status || contact_name" "wartelisteMira"
 is neu "neu: Fremde sehen nichts" "set role authenticated; set request.jwt = '{\"email\":\"fremd@example.org\"}'; select count(*) from public.entries" "0"
+q neu -c "create policy offen on storage.objects for select to public using (true)" >/dev/null
+is neu "neu: fremde Regel am Speicher wird genannt" "select (count(*) = 1)::text from pg_policies where schemaname='storage' and policyname='offen'" "true"
+w=$(q neu -f db/setup.sql); case "$w" in *"Fremde Regel"*offen*) echo "ok   neu: Hinweis auf die fremde Regel" ;; *) bad=1; echo "FEHLER neu: kein Hinweis auf die fremde Regel" ;; esac
 for f in 1-felder 2-warteliste 3-wach 4-blickfang; do run neu "$N/$f.sql"; done
 [ $bad = 0 ] && echo "SQL: alles gut" || echo "SQL: FEHLER"
 exit $bad

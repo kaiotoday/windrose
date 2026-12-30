@@ -105,6 +105,8 @@ Ohne diesen Schritt läuft die App im Demo-Modus. Für den geteilten Betrieb:
    bereits bestehenden Datenbank vorher einmal
    **`db/patch-2026-07-23-kuratieren.sql`** ausführen. Details und Reihenfolge:
    **`db/README-kuratieren.md`**.
+   (Beide Patches vom 23.07.2026 sind auf eurer Datenbank längst ausgeführt.
+   Ein weiterer Lauf schadet nicht: sie nehmen keine Rechte mehr weg.)
 5. Bei einem bestehenden Projekt für die Kalender-Besuchsplanung einmal
    **`db/patch-2026-07-23-kalender.sql`** ausführen. Bei einer frischen
    Einrichtung ist die Änderung bereits in `db/setup.sql` enthalten.
